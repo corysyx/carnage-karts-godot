@@ -49,6 +49,7 @@ var invuln := 0.0
 var shield := 0.0
 var boost := 0.0
 var last_pad := -1
+var air_n := 0
 var tilt_n := Vector3.UP     # smoothed ground normal the kart leans to
 var pitch_v := 0.0           # nose pitch while airborne
 var items: Array = [null, null]
@@ -190,7 +191,14 @@ func step(dt: float, inp: Dictionary) -> void:
 			spin_a = 0.0
 	var g0 := world.ground(pos, nr)
 	var surf := int(g0.y)
+	# slope along the kart's heading (+ uphill, - downhill)
+	var slope := 0.0
+	if on_ground:
+		var fwd := Vector2(cos(a), sin(a))
+		slope = clampf((ground_at(pos + fwd * 1.2) - ground_at(pos - fwd * 1.2)) / 2.4, -0.6, 0.6)
 	var max_s := SPD * skill_mul * float(sp.spd)
+	# downhill lets you run faster than normal top speed, uphill holds you back
+	max_s *= clampf(1.0 - slope * 0.6, 0.75, 1.3)
 	if surf == 0:
 		max_s *= 0.6
 	elif surf == 2:
@@ -208,7 +216,9 @@ func step(dt: float, inp: Dictionary) -> void:
 		speed -= (27.5 if speed > 0.0 else 10.0) * dt
 		speed = maxf(speed, -6.0)
 	else:
-		speed -= speed * 1.1 * dt
+		speed -= speed * 0.45 * dt      # rolling resistance (coasting rolls downhill)
+	# gravity along the slope
+	speed -= 9.8 * slope * 0.9 * dt
 	var turn := 2.3 * float(sp.hdl) * clampf(speed / 6.25, -1.0, 1.0) * (1.0 if on_ground else 0.4)
 	_drift(dt, inp, thr, st, surf)
 	if drift_dir != 0:
@@ -266,26 +276,35 @@ func step(dt: float, inp: Dictionary) -> void:
 		nr = nn
 	var gg := world.ground(pos, nr)
 	var gh := gg.x
-	if on_ground and absf(speed) > 0.5:
-		# uphill slows you, downhill speeds you up
-		var fwd := Vector2(cos(a), sin(a))
-		var h_f := ground_at(pos + fwd * 1.2)
-		var h_b := ground_at(pos - fwd * 1.2)
-		var slope := clampf((h_f - h_b) / 2.4, -0.5, 0.5)
-		speed -= 9.8 * slope * 0.75 * dt * signf(speed)
 	if on_ground:
-		if gh < z - 0.3:
+		# Stay glued to the ground unless following it would need more downward
+		# pull than gravity gives: only then (fast over a crest) do you launch.
+		# Road shape over 2 m either side: curv < 0 is a crest. Following a crest
+		# at speed v needs v^2 * curv of downward pull; more than gravity gives
+		# and you take off, otherwise the wheels stay planted (no frame-rate bumps).
+		var fw := Vector2(cos(a), sin(a))
+		var h_f := ground_at(pos + fw * 2.0)
+		var h_b := ground_at(pos - fw * 2.0)
+		var curv := (h_f - 2.0 * gh + h_b) / 4.0
+		var vz_slope := (h_f - h_b) / 4.0 * speed
+		if speed * speed * curv < -GRAV * 1.1 and absf(speed) > 6.0:
 			on_ground = false
+			vz = vz_slope
+			air_n += 1
 		else:
-			vz = clampf((gh - z) / maxf(dt, 0.001), -15.0, 27.5)
+			vz = vz_slope
 			z = gh
 	if not on_ground:
 		vz -= GRAV * dt
 		z += vz * dt
 		if z <= gh:
-			if vz < -10.0:
-				squash = minf(1.0, -vz / 35.0)
-			if is_player and vz < -17.0:
+			# how hard the landing is, relative to the slope you land on
+			var fwd2 := Vector2(cos(a), sin(a))
+			var land_slope := (ground_at(pos + fwd2 * 1.0) - ground_at(pos - fwd2 * 1.0)) / 2.0
+			var impact := vz - land_slope * speed
+			if impact < -10.0:
+				squash = minf(1.0, -impact / 35.0)
+			if is_player and impact < -17.0:
 				race.shake = maxf(race.shake, 0.15)
 				Sfx.play("bump")
 			z = gh
