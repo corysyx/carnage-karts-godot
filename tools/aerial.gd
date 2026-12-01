@@ -29,6 +29,14 @@ func _init() -> void:
 		cam.projection = Camera3D.PROJECTION_PERSPECTIVE
 		cam.fov = 60.0
 		var base := at if at >= 0 else 0
+		if at == -2:
+			# the widest run-off on the track
+			var best := 0.0
+			for k in w.N:
+				for sd in 2:
+					if w.fence_w[k * 2 + sd] > best:
+						best = w.fence_w[k * 2 + sd]
+						base = k
 		var k0 := (base - 16 + w.N) % w.N
 		var n0 := Vector2(-w.T[k0].y, w.T[k0].x)
 		var p0 := w.P[k0] + n0 * 3.0

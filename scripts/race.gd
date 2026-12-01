@@ -929,7 +929,8 @@ func _update_projectiles(dt: float) -> void:
 		if p.speed > 0.0:
 			p.pos += Vector2(cos(p.a), sin(p.a)) * p.speed * dt
 			var nn := world.nearest_local(p.pos, best, 6)
-			if absf(nn.y) > WorldGen.WALL_IN - 0.15 and not world.is_open(int(nn.x), nn.y):
+			var pfw: float = world.fence_at(int(nn.x), nn.y)
+			if absf(nn.y) > pfw - 0.5 and not world.is_open(int(nn.x), nn.y):
 				var ii := int(nn.x)
 				var foot := world.P[ii].lerp(world.P[(ii + 1) % N], nn.z)
 				var w: Vector2 = (p.pos - foot).normalized()
@@ -945,9 +946,9 @@ func _update_projectiles(dt: float) -> void:
 							p.life = 0.0
 						elif vol_at(p.pos) > 0.2:
 							Sfx.play("bump", vol_at(p.pos))
-					p.pos = foot + w * (WorldGen.WALL_IN - 0.2)
+					p.pos = foot + w * (pfw - 0.55)
 				elif p.fly > 0.0:
-					p.pos = foot + w * (WorldGen.WALL_IN - 0.3)
+					p.pos = foot + w * (pfw - 0.65)
 					p.speed = 0.0
 				else:
 					p.life = 0.0

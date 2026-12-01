@@ -36,6 +36,9 @@ Dynamic FOV, camera pull-back and surge on boosts, a roll into drifts, and layer
 ### Cameras and look back
 Four cameras: **Close**, **Normal**, **Far** and **Bumper** (first person). Switch with **V**, the **CAM** button on phones, the pause menu or Settings. Hold **B** (or **LOOK** on phones) to look behind you; items fired while looking back go backwards.
 
+### Fences and run-off
+Each track mixes tight sections (fence right by the road) with open run-off sections, mostly on the outside of corners, where the fence swings back 14-22 m. Run wide there and you're on the grass (slower) among solid trees, rocks and signs. The layout comes from each track's seed, so it's the same every time and the same for everyone online.
+
 ## Online multiplayer
 
 **Play Online** on the title screen lets friends race each other in the browser.

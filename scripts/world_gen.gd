@@ -92,7 +92,9 @@ func build(th: Dictionary) -> void:
 	_gen_track()
 	_build_field()
 	_gen_open_sides()
+	_gen_runoff()
 	_build_hgrid()
+	_place_runoff_rocks()
 	_place_trees()
 	_build_terrain()
 	_build_road()
@@ -606,7 +608,7 @@ func ground(p: Vector2, nr: Vector3) -> Vector2:
 # ------------------------------------------------------------------ terrain
 func _terrain_vertex_h(x: float, z: float) -> float:
 	var h := base_h(x, z)
-	var nr := nearest_global(Vector2(x, z), WALL_OUT + BLEND + 1.0)
+	var nr := nearest_global(Vector2(x, z), RUNOFF_MAX + BLEND)
 	if nr.x < 0:
 		return h
 	var idx := int(nr.x)
@@ -619,6 +621,11 @@ func _terrain_vertex_h(x: float, z: float) -> float:
 		return lerpf(t0, minf(h, WATER - 1.4), t)
 	if lat <= WALL_OUT + 0.4:
 		return t0
+	var fw := fence_at(idx, nr.y)
+	if fw > FENCE + 0.5:
+		# run-off: gentle grass close to road level out to the fence, then the land
+		var inner := lerpf(t0, h, 0.12 * smoothstep(WALL_OUT, fw, lat))
+		return lerpf(inner, h, smoothstep(fw - 1.0, fw + BLEND, lat))
 	return lerpf(t0, h, smoothstep(0.0, BLEND, lat - WALL_OUT - 0.4))
 
 func _build_hgrid() -> void:
@@ -829,23 +836,33 @@ func _build_fences() -> void:
 			if open_side[i * 2 + side] == 1:
 				continue
 			var nrm := Vector2(-T[i].y, T[i].x) * sd
-			var q := P[i] + nrm * FENCE
+			var fw := fence_w[i * 2 + side]
+			var q := P[i] + nrm * fw
 			if _in_other_road(q, i):
 				continue
-			var bas := _basis_along(T[i])
-			var hh := 0.95 + rng.randf() * 0.08
-			pickets.append(Transform3D(Basis(bas.x, bas.y * hh, bas.z), Vector3(q.x, TH[i] + hh * 0.5, q.y)))
-			tips.append(Transform3D(bas, Vector3(q.x, TH[i] + hh + 0.09, q.y)))
+			var gy := _fence_ground(q, i, fw)
+			var fw2 := fence_w[j * 2 + side]
+			var q2 := P[j] + Vector2(-T[j].y, T[j].x) * sd * fw2
+			var seg_dir := (q2 - q).normalized() if q2.distance_to(q) > 0.01 else T[i]
+			var bas := _basis_along(seg_dir)
+			# fill wide gaps where the fence swings out round a corner
+			var steps := maxi(1, int(q.distance_to(q2) / 0.5))
+			for st in steps:
+				var qq := q.lerp(q2, float(st) / steps)
+				var gq := lerpf(gy, _fence_ground(q2, j, fw2), float(st) / steps)
+				var hh := 0.95 + rng.randf() * 0.08
+				pickets.append(Transform3D(Basis(bas.x, bas.y * hh, bas.z), Vector3(qq.x, gq + hh * 0.5, qq.y)))
+				tips.append(Transform3D(bas, Vector3(qq.x, gq + hh + 0.09, qq.y)))
 			if i % 12 == 0:
-				posts.append(Transform3D(bas, Vector3(q.x, TH[i] + 0.68, q.y)))
-			if open_side[j * 2 + side] == 0 and not _in_other_road(P[j] + Vector2(-T[j].y, T[j].x) * sd * FENCE, j):
-				var q2 := P[j] + Vector2(-T[j].y, T[j].x) * sd * FENCE
+				posts.append(Transform3D(bas, Vector3(q.x, gy + 0.68, q.y)))
+			if open_side[j * 2 + side] == 0 and not _in_other_road(q2, j):
 				var mid := (q + q2) * 0.5 + nrm * 0.07
 				var seg := q2 - q
 				var sb := _basis_along(seg.normalized())
 				var rb := Basis(sb.x * (seg.length() + 0.02), sb.y, sb.z)
+				var gm := (gy + _fence_ground(q2, j, fw2)) * 0.5
 				for ry: float in [0.28, 0.72]:
-					rails.append(Transform3D(rb, Vector3(mid.x, lerpf(TH[i], TH[j], 0.5) + ry, mid.y)))
+					rails.append(Transform3D(rb, Vector3(mid.x, gm + ry, mid.y)))
 	var pm := BoxMesh.new()
 	pm.size = Vector3(0.24, 1.0, 0.07)
 	var tm := PrismMesh.new()
@@ -858,6 +875,151 @@ func _build_fences() -> void:
 	_multimesh(tm, tips, toon(_c("fence").lightened(0.12), false, 0.02), "FenceTips")
 	_multimesh(postm, posts, toon(_c("post"), false, 0.025), "FencePosts")
 	_multimesh(railm, rails, toon(_c("fence").lerp(_c("post"), 0.45)), "FenceRails")
+
+## Ground height under a fence: road level for tight fences, terrain for wide ones.
+func _fence_ground(q: Vector2, i: int, fw: float) -> float:
+	return TH[i] if fw <= FENCE + 0.5 else terrain_h(q.x, q.y)
+
+# ------------------------------------------------------------------ run-off
+## Per sample and side: how far out the fence is. Tight sections keep it at
+## FENCE; open sections push it 14-22 m out so there's grass to run wide on.
+var fence_w := PackedFloat32Array()
+const RUNOFF_MAX := 22.0
+## Solid things beside the road (tree trunks, rocks, signs): cell -> [Vector3(x, z, r)]
+var obstacles := {}
+const OB_CELL := 4.0
+var runoff_rocks: Array[Transform3D] = []
+
+func fence_at(idx: int, lat: float) -> float:
+	if fence_w.is_empty():
+		return FENCE
+	return fence_w[idx * 2 + (1 if lat > 0.0 else 0)]
+
+## How far out a kart's centre can go before it hits the fence.
+func klim_at(idx: int, lat: float) -> float:
+	return fence_at(idx, lat) - (FENCE - KLIM)
+
+func _add_obstacle(p: Vector2, r: float) -> void:
+	var key := Vector2i(floori(p.x / OB_CELL), floori(p.y / OB_CELL))
+	if not obstacles.has(key):
+		obstacles[key] = []
+	obstacles[key].append(Vector3(p.x, p.y, r))
+
+## Obstacles within reach of p (for kart collisions).
+func obstacles_near(p: Vector2) -> Array:
+	var out := []
+	var cx := floori(p.x / OB_CELL)
+	var cz := floori(p.y / OB_CELL)
+	for dz in range(-1, 2):
+		for dx in range(-1, 2):
+			var key := Vector2i(cx + dx, cz + dz)
+			if obstacles.has(key):
+				out.append_array(obstacles[key])
+	return out
+
+func _gen_runoff() -> void:
+	fence_w.resize(N * 2)
+	for k in N * 2:
+		fence_w[k] = FENCE
+	var r2 := RandomNumberGenerator.new()
+	r2.seed = seed_v * 31 + 7
+	var turn := PackedFloat32Array()
+	turn.resize(N)
+	for k in N:
+		turn[k] = T[(k - 10 + N) % N].angle_to(T[(k + 10) % N])
+	# 1) how far each side could open up before hitting water, another part of
+	#    the track or crossing itself on the inside of a bend
+	var room := PackedFloat32Array()
+	room.resize(N * 2)
+	for k in range(0, N, 2):
+		var nrm := Vector2(-T[k].y, T[k].x)
+		var rad := 10.0 / maxf(absf(turn[k]), 0.001)
+		for side in 2:
+			var sd := 1.0 if side == 1 else -1.0
+			var mx := RUNOFF_MAX
+			if open_side[k * 2 + side] == 1:
+				mx = FENCE
+			else:
+				var d := 8.0
+				while d <= RUNOFF_MAX + 1.0:
+					var q := P[k] + nrm * sd * d
+					var stop := false
+					var ng := nearest_global(q, WALL_OUT + 3.0)
+					if ng.x >= 0:
+						var gap := absi(int(ng.x) - k)
+						if mini(gap, N - gap) > 40:
+							stop = true
+					if base_h(q.x, q.y) < WATER + 0.4:
+						stop = true
+					if signf(turn[k]) == sd and d > rad * 0.6:
+						stop = true            # inside of a bend
+					if stop:
+						mx = maxf(FENCE, d - 2.5)
+						break
+					d += 2.0
+			room[k * 2 + side] = mx
+			room[((k + 1) % N) * 2 + side] = mx
+	# 2) pick open and tight sections, in chunks of 35-75 m
+	var want := PackedFloat32Array()
+	want.resize(N * 2)
+	var k0 := 0
+	while k0 < N:
+		var ln := r2.randi_range(70, 150)
+		var avg := 0.0
+		for k in range(k0, mini(k0 + ln, N)):
+			avg += turn[k]
+		for side in 2:
+			var sd := 1.0 if side == 1 else -1.0
+			var chance := 0.15
+			if absf(avg) > 0.6:
+				chance = 0.5 if signf(avg) != sd else 0.04    # mostly the outside of corners
+			var w := r2.randf_range(14.0, RUNOFF_MAX) if r2.randf() < chance else FENCE
+			for k in range(k0, mini(k0 + ln, N)):
+				want[k * 2 + side] = w
+		k0 += ln
+	# keep the start/finish straight tight
+	for k in range(-45, 46):
+		var kk := (k + N) % N
+		want[kk * 2] = FENCE
+		want[kk * 2 + 1] = FENCE
+	# 3) taper the changes so the fence swings out smoothly, never past its room
+	for side in 2:
+		var w := PackedFloat32Array()
+		w.resize(N)
+		for k in N:
+			w[k] = minf(want[k * 2 + side], room[k * 2 + side])
+		for _p in 4:
+			var o := PackedFloat32Array()
+			o.resize(N)
+			for k in N:
+				var acc := 0.0
+				for q in range(-12, 13):
+					acc += w[(k + q + N) % N]
+				o[k] = acc / 25.0
+			w = o
+		for k in N:
+			fence_w[k * 2 + side] = clampf(minf(w[k], room[k * 2 + side]), FENCE, RUNOFF_MAX)
+
+## A few rocks out on the run-off grass (solid, like the trees).
+func _place_runoff_rocks() -> void:
+	var r2 := RandomNumberGenerator.new()
+	r2.seed = seed_v * 17 + 3
+	for k in range(0, N, 30):
+		for side in 2:
+			var fw := fence_w[k * 2 + side]
+			if fw < 13.0 or r2.randf() < 0.45:
+				continue
+			var sd := 1.0 if side == 1 else -1.0
+			var nrm := Vector2(-T[k].y, T[k].x) * sd
+			for _i in r2.randi_range(1, 3):
+				var lat := r2.randf_range(10.0, fw - 1.5)
+				var kk := (k + r2.randi_range(-8, 8) + N) % N
+				var q := P[kk] + Vector2(-T[kk].y, T[kk].x) * sd * lat
+				var r := r2.randf_range(0.55, 1.25)
+				var h := terrain_h(q.x, q.y)
+				var b := Basis(Vector3.UP, r2.randf() * TAU).scaled(Vector3(r * 1.15, r * 0.7, r))
+				runoff_rocks.append(Transform3D(b, Vector3(q.x, h + r * 0.25, q.y)))
+				_add_obstacle(q, r * 0.95)
 
 ## True if a point sits on the verge of a different stretch of track (tight
 ## hairpins and close parallel sections), so no fence should go there.
@@ -913,7 +1075,11 @@ func _build_roadside() -> void:
 			# chevron sign on the outside, facing the karts coming in
 			var sd := -signf(tk)
 			var side := 1 if sd > 0.0 else 0
-			var q := P[k] + nrm * sd * (FENCE - 0.2)
+			var fwk := fence_w[k * 2 + side]
+			# on a wide run-off the sign stands at the edge of the verge (and is solid)
+			var q := P[k] + nrm * sd * (FENCE - 0.2 if fwk <= FENCE + 0.5 else 8.6)
+			if fwk > FENCE + 0.5:
+				_add_obstacle(q, 0.3)
 			if open_side[k * 2 + side] == 0 and not _in_other_road(q, k):
 				var x := Vector3(nrm.x, 0, nrm.y) * sd
 				var zf := -Vector3(T[k].x, 0, T[k].y)
@@ -944,7 +1110,7 @@ func _build_roadside() -> void:
 			# banner behind the fence on a straight
 			var sd3 := banner_side
 			var side3 := 1 if sd3 > 0.0 else 0
-			var qb := P[k] + nrm * sd3 * (FENCE + 1.1)
+			var qb := P[k] + nrm * sd3 * (fence_w[k * 2 + side3] + 1.1)
 			if open_side[k * 2 + side3] == 0 and not _in_other_road(qb, k):
 				last_banner = k
 				banner_side = -banner_side
@@ -952,11 +1118,12 @@ func _build_roadside() -> void:
 				var face := -Vector3(nrm.x, 0, nrm.y) * sd3     # towards the road
 				# text reads left-to-right for a racer looking at it from the road
 				var bb := Basis((-face).cross(Vector3.UP), Vector3.UP, face).orthonormalized()
-				var bc := Vector3(qb.x, h + 1.55, qb.y)
+				var hb := h if fence_w[k * 2 + side3] <= FENCE + 0.5 else terrain_h(qb.x, qb.y)
+				var bc := Vector3(qb.x, hb + 1.55, qb.y)
 				banner_xf.append(Transform3D(bb, bc))
 				for e: float in [-2.3, 2.3]:
 					var pp := bc + tx * e
-					bposts.append(Transform3D(Basis().scaled(Vector3(0.12, 1.9, 0.12)), Vector3(pp.x, h + 0.95, pp.z)))
+					bposts.append(Transform3D(Basis().scaled(Vector3(0.12, 1.9, 0.12)), Vector3(pp.x, hb + 0.95, pp.z)))
 	var cube := BoxMesh.new()
 	var ink := Color("2a1830")
 	if not boards.is_empty():
@@ -1106,6 +1273,8 @@ func _place_trees() -> void:
 		var c1: float = tw.pine
 		var c2: float = c1 + float(tw.round)
 		var c3: float = c2 + float(tw.candy)
+		if kind < c3:
+			_add_obstacle(Vector2(x, z), 0.38 * s)
 		if kind < c1:
 			trunks.append(Transform3D(yaw.scaled(Vector3(s, s, s)), Vector3(x, h + 0.6 * s, z)))
 			pines.append(Transform3D(yaw.scaled(Vector3(s, s, s)), Vector3(x, h + 2.2 * s, z)))
@@ -1119,6 +1288,13 @@ func _place_trees() -> void:
 			bushes.append(Transform3D(yaw.scaled(Vector3(s * 1.3, s * 0.8, s * 1.3)), Vector3(x, h + 0.35 * s, z)))
 
 func _build_trees() -> void:
+	if not runoff_rocks.is_empty():
+		var rock := SphereMesh.new()
+		rock.radius = 1.0
+		rock.height = 2.0
+		rock.radial_segments = 7
+		rock.rings = 3
+		_multimesh(rock, runoff_rocks, toon(_c("rock"), true, 0.04), "Rocks")
 	var trunk := CylinderMesh.new()
 	trunk.top_radius = 0.16; trunk.bottom_radius = 0.22; trunk.height = 1.2; trunk.radial_segments = 6
 	var pine := CylinderMesh.new()

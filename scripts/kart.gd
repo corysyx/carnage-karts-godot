@@ -252,11 +252,12 @@ func step(dt: float, inp: Dictionary) -> void:
 	# move + fences
 	var np := pos + forward() * speed * dt
 	var nn := world.nearest_local(np, seg, 20)
-	if absf(nn.y) > WorldGen.KLIM and not world.is_open(int(nn.x), nn.y):
+	var klim: float = world.klim_at(int(nn.x), nn.y)
+	if absf(nn.y) > klim and not world.is_open(int(nn.x), nn.y):
 		var i := int(nn.x)
 		var foot := world.P[i].lerp(world.P[(i + 1) % world.N], nn.z)
 		var w := (np - foot).normalized()
-		np = foot + w * WorldGen.KLIM
+		np = foot + w * klim
 		var v := forward() * speed
 		var vn := v.dot(w)
 		if vn > 0.0:
@@ -283,6 +284,7 @@ func step(dt: float, inp: Dictionary) -> void:
 	else:
 		pos = np
 		nr = nn
+	_hit_obstacles()
 	var gg := world.ground(pos, nr)
 	var gh := gg.x
 	if on_ground:
@@ -645,6 +647,43 @@ func knock_out() -> void:
 	bone.rotation = Vector3(0.2, 0.7, 0.1)
 	ghost.visible = true
 	ghost.global_position = ko_pos
+
+## Trees, rocks and signs out on the run-off are solid: glance off them, or
+## stop dead (and bounce back a little) if you drive straight into one.
+func _hit_obstacles() -> void:
+	if absf(nr.y) < WorldGen.WALL_IN:
+		return
+	for ob: Vector3 in world.obstacles_near(pos):
+		var c := Vector2(ob.x, ob.y)
+		var rr := ob.z + 0.7
+		var d := pos - c
+		var dl := d.length_squared()
+		if dl >= rr * rr or dl < 0.0001:
+			continue
+		var n := d.normalized()
+		pos = c + n * rr
+		var fwd := forward() * signf(speed + 0.0001)
+		var into := -fwd.dot(n)          # 1 = head on
+		if into <= 0.0:
+			continue
+		if into > 0.65 and absf(speed) > 5.0:
+			speed *= -0.25
+			squash = 0.6
+			if is_player:
+				Sfx.play("bump")
+				race.fx.event("hit")
+		else:
+			speed *= 1.0 - 0.45 * into
+			var tang := Vector2(-n.y, n.x)
+			if tang.dot(fwd) < 0.0:
+				tang = -tang
+			if speed > 0.0:
+				a += adiff(a, atan2(tang.y, tang.x)) * 0.5
+			if is_player:
+				Sfx.play("bump", 0.6)
+				race.fx.event("bump")
+		for _s in 4:
+			race.gore.spark(Vector3(pos.x - n.x * 0.6, z + 0.4, pos.y - n.y * 0.6), Color("ffe680") if randf() < 0.5 else Color("c8b89a"))
 
 ## Ground height at a point near this kart (road, kerb or terrain).
 func ground_at(p: Vector2) -> float:

@@ -140,8 +140,9 @@ func stain(xz: Vector2, y: float, r: float, strength: float) -> void:
 	if nr.x >= 0:
 		# keep splats off the fence: shrink ones that would spill past it
 		var lat := absf(nr.y)
-		if lat < WorldGen.FENCE and not world.is_open(int(nr.x), nr.y):
-			r = minf(r, maxf(0.15, (WorldGen.FENCE - 0.25 - lat) / 1.25))
+		var fw: float = world.fence_at(int(nr.x), nr.y)
+		if lat < fw and not world.is_open(int(nr.x), nr.y):
+			r = minf(r, maxf(0.15, (fw - 0.25 - lat) / 1.25))
 	var gy := _gnd(xz, nr)
 	# tilt the splat to the ground under it
 	var gx := _gnd(xz + Vector2(0.5, 0), nr) - _gnd(xz - Vector2(0.5, 0), nr)
