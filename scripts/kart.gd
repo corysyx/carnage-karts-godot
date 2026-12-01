@@ -64,7 +64,8 @@ var drift_t := 0.0       # mini-turbo charge (MK8 style tiers)
 var drift_dir := 0       # -1 / +1 while drifting, 0 otherwise
 var drift_tier := 0      # 0 none, 1 blue, 2 orange, 3 pink
 var drift_prev := false  # drift button held last frame
-var hop_t := 0.0         # time since the hop (direction can be chosen during it)
+var hop_t := 0.0
+var drift_in := 0.0      # 0 -> 1 as the kart eases into a drift         # time since the hop (direction can be chosen during it)
 const TIER_AT := [0.0, 0.85, 1.9, 3.1]
 const TIER_BOOST := [0.0, 0.5, 1.0, 1.6]
 const TIER_COL := [Color("f4efe6"), Color("5ec8ff"), Color("ffa040"), Color("ff6fd8")]
@@ -211,17 +212,21 @@ func step(dt: float, inp: Dictionary) -> void:
 	if drift_dir != 0:
 		# Locked into the drift: the stick only tightens (into the turn) or
 		# widens (away from it); you can never straighten out or turn the other way.
+		# drift_in eases the kart into the drift over ~0.45 s instead of snapping.
+		drift_in = minf(1.0, drift_in + dt / 0.45)
+		var e := drift_in * drift_in * (3.0 - 2.0 * drift_in)
 		var into := st * float(drift_dir)
-		var tight := lerpf(0.25, 1.55, (into + 1.0) * 0.5)
-		a += float(drift_dir) * 2.3 * float(sp.hdl) * tight * dt
+		var tight := lerpf(0.35, 1.1, (into + 1.0) * 0.5)
+		var drift_rate := float(drift_dir) * 2.3 * float(sp.hdl) * tight
+		a += lerpf(st * turn, drift_rate, e) * dt
 		# the back end swings out: a little sideways slide to the outside
 		var outside := Vector2(sin(a), -cos(a)) * float(drift_dir)
-		pos += outside * speed * 0.07 * dt
-		steer_vis += (float(drift_dir) * (0.55 + 0.35 * into) - steer_vis) * minf(1.0, 10.0 * dt)
+		pos += outside * speed * 0.07 * e * dt
+		steer_vis += (lerpf(st, float(drift_dir) * (0.55 + 0.35 * into), e) - steer_vis) * minf(1.0, 10.0 * dt)
 	else:
 		a += st * turn * dt
 		steer_vis += (st - steer_vis) * minf(1.0, 10.0 * dt)
-	drift_vis += ((float(drift_dir) * (0.42 + 0.12 * st * float(drift_dir))) - drift_vis) * minf(1.0, 9.0 * dt)
+	drift_vis += ((float(drift_dir) * (0.42 + 0.12 * st * float(drift_dir))) * drift_in - drift_vis) * minf(1.0, 9.0 * dt)
 	if squash > 0.0:
 		squash = maxf(0.0, squash - dt * 5.0)
 	# move + fences
@@ -315,6 +320,12 @@ func step(dt: float, inp: Dictionary) -> void:
 ## Mario Kart 8 style drift: press to hop, hold a direction to lock the drift,
 ## steer into the turn to charge faster. Sparks go blue -> orange -> pink;
 ## let go for a mini, super or ultra mini-turbo. Braking cancels it.
+func _start_drift(st: float) -> void:
+	drift_dir = 1 if st > 0.0 else -1
+	drift_t = 0.0
+	drift_tier = 0
+	drift_in = 0.0
+
 func _drift(dt: float, inp: Dictionary, thr: float, st: float, surf: int) -> void:
 	var held: bool = inp.get("drift", false) and spin <= 0.0
 	var pressed := held and not drift_prev
@@ -327,15 +338,14 @@ func _drift(dt: float, inp: Dictionary, thr: float, st: float, surf: int) -> voi
 		z += 0.02
 		hop_t = 0.0
 		squash = 0.35
-		if absf(st) > 0.25:
-			drift_dir = 1 if st > 0.0 else -1
-			drift_t = 0.0
-			drift_tier = 0
-	# a direction can still be picked while in the air from the hop
-	if held and drift_dir == 0 and hop_t < 0.3 and absf(st) > 0.25 and speed > 5.0:
-		drift_dir = 1 if st > 0.0 else -1
-		drift_t = 0.0
-		drift_tier = 0
+		if absf(st) > 0.35:
+			_start_drift(st)
+	# Holding DRIFT without steering just drives straight; the drift starts
+	# whenever you then steer, so you can hold it ready before a corner.
+	if held and drift_dir == 0 and absf(st) > 0.35 and speed > 5.0:
+		if on_ground and hop_t > 0.3:
+			squash = 0.25      # a little bounce as the back end kicks out
+		_start_drift(st)
 	if drift_dir == 0:
 		return
 	var cancel := thr < 0.0 or speed < 4.0 or spin > 0.0
