@@ -163,6 +163,52 @@ func set_crt(on: bool) -> void:
 	race.settings.set_value("video", "crt", on)
 	race.settings.save("user://settings.cfg")
 
+const RES_SCALES := [0.5, 0.7, 0.85, 1.0]
+
+## 3D render resolution (the HUD and menus always stay sharp).
+func set_res(scale: float) -> void:
+	get_viewport().scaling_3d_scale = scale
+	get_viewport().scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+	race.settings.set_value("video", "res", scale)
+	race.settings.save("user://settings.cfg")
+
+## Fullscreen: the browser's Fullscreen API on the web (Android, desktop),
+## window fullscreen on desktop builds. iPhones don't allow it for web pages,
+## so explain the Add to Home Screen route there.
+func toggle_fullscreen() -> void:
+	Sfx.play("pick", 0.5)
+	if not OS.has_feature("web"):
+		var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
+		return
+	var ok := str(JavaScriptBridge.eval("""(function(){
+		var d=document, el=d.documentElement;
+		var req=el.requestFullscreen||el.webkitRequestFullscreen;
+		if(d.fullscreenElement||d.webkitFullscreenElement){(d.exitFullscreen||d.webkitExitFullscreen).call(d);return 'exit';}
+		if(!req){return 'none';}
+		var p=req.call(el,{navigationUI:'hide'});
+		var lock=function(){try{screen.orientation.lock('landscape').catch(function(){});}catch(e){}};
+		if(p&&p.then){p.then(lock).catch(function(){});}else{lock();}
+		return 'ok';})()""", true))
+	if ok == "none":
+		race.msg("On iPhone: tap Share, then Add to Home Screen, and open the game from there for fullscreen.", Color("9fe3ff"), 6.0)
+		if race.state == "menu":
+			_flash_note("On iPhone: tap Share → Add to Home Screen, then open the game from your home screen to play fullscreen.")
+
+var note_label: Label
+func _flash_note(t: String) -> void:
+	if note_label == null:
+		note_label = _label("", 16, Color("ffd2a0"), 5)
+		note_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		note_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		note_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+		note_label.custom_minimum_size = Vector2(620, 0)
+		note_label.position = Vector2(W * 0.5 - 310, 470)
+		add_child(note_label)
+	note_label.text = t
+	note_label.visible = true
+	get_tree().create_timer(7.0).timeout.connect(func(): note_label.visible = false)
+
 func set_aa(on: bool) -> void:
 	get_viewport().msaa_3d = Viewport.MSAA_4X if on else Viewport.MSAA_DISABLED
 	race.settings.set_value("video", "aa", on)
@@ -257,6 +303,11 @@ func _build_title() -> void:
 	title.add_theme_constant_override("shadow_offset_y", 6)
 	vb.add_child(title)
 	vb.add_child(_label("Six cute critters. Very messy finishes.", 20, Color.WHITE, 6))
+	var fsb := _button("Fullscreen", Color("38b6a3"), 16)
+	fsb.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	fsb.position += Vector2(-150, 12)
+	fsb.pressed.connect(toggle_fullscreen)
+	o.add_child(fsb)
 	# build stamp, bottom-right: shows which update this device is running
 	var ver := _label("update " + BuildInfo.STAMP + " UTC", 13, Color(1, 1, 1, 0.55), 4)
 	ver.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
@@ -538,7 +589,13 @@ func _build_settings() -> void:
 	_seg(right, "Shadows:", ["Off", "On"], 1 if st.get_value("video", "shadows", true) else 0, func(i): set_shadows(i == 1))
 	_seg(right, "Speed effects:", ["Off", "Low", "Full"], race.fx.level, func(i): race.fx.set_level(i))
 	_seg(right, "Motion blur:", ["Off", "On"], 1 if race.fx.motion_blur else 0, func(i): race.fx.set_blur(i == 1))
-	_seg(right, "Camera:", race.CAM_NAME, race.cam_mode, func(i): race.set_cam_mode(i))
+	_seg(right, "Resolution:", ["50%", "70%", "85%", "100%"], RES_SCALES.find(float(st.get_value("video", "res", 1.0))) if RES_SCALES.has(float(st.get_value("video", "res", 1.0))) else 3, func(i): set_res(RES_SCALES[i]))
+	_seg(left, "Camera:", race.CAM_NAME, race.cam_mode, func(i): race.set_cam_mode(i))
+	var fs := _button("Fullscreen", Color("38b6a3"), 18)
+	fs.pressed.connect(toggle_fullscreen)
+	var fsc := CenterContainer.new()
+	fsc.add_child(fs)
+	right.add_child(fsc)
 	_back_button(vb)
 
 # ------------------------------------------------------------------ flow
@@ -602,8 +659,11 @@ func _build_pause() -> void:
 	var quit := _button("Quit to Menu", Color("6c5ce7"))
 	pause_panel.set_meta("quit", quit)
 	quit.pressed.connect(func(): race.paused = false; pause_panel.visible = false; to_menu())
+	var fsb := _button("Fullscreen", Color("38b6a3"))
+	fsb.pressed.connect(toggle_fullscreen)
 	hb.add_child(res)
 	hb.add_child(camb)
+	hb.add_child(fsb)
 	hb.add_child(quit)
 	vb.add_child(hb)
 

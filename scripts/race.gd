@@ -105,6 +105,7 @@ func _ready() -> void:
 	add_child(layer)
 	layer.add_child(hud)
 	hud.setup(self)
+	hud.set_res(float(settings.get_value("video", "res", 1.0)))
 	var web_demo := OS.has_feature("web") and str(JavaScriptBridge.eval("location.hash", true)) == "#demo"
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--shots="):

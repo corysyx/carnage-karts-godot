@@ -25,7 +25,7 @@ It uses the **Compatibility** renderer so the same project runs on desktop, phon
 
 **Tracks** (`scripts/tracks.gd`): Meadow Loop, Candy Canyon, Frosty Peaks, Sunset Shores. Each is generated from a seed and dressed by its theme (terrain shape, colours, trees, sky). Add a track by copying an entry and changing its seed and colours.
 
-**Settings** (saved): gore, AI difficulty, laps (1 to 5), sound volume, CRT filter, anti-aliasing, shadows.
+**Settings** (saved): gore, AI difficulty, speed class, laps (1 to 5), sound volume, camera, CRT filter, anti-aliasing, shadows, speed effects, motion blur, resolution (3D render scale 50-100%), and a Fullscreen button (also on the title screen and pause menu). iPhones don't allow web pages to go fullscreen, so on iPhone use Share → Add to Home Screen and open the game from there (it then runs without the browser bars).
 
 ### Speed classes
 Pick **Eco**, **Normal** or **Pro Sport** on the track screen (or in Settings), like 50cc / 100cc / 150cc. Eco is the original speed, Normal is 25% faster and Pro Sport 50% faster, with slightly sharper steering in the faster classes. Every kart, AI included, uses the same class; online the host picks it in the lobby (**Speed** button). Time trial records are kept per class.
