@@ -33,6 +33,9 @@ Pick **Eco**, **Normal** or **Pro Sport** on the track screen (or in Settings), 
 ### Speed effects
 Dynamic FOV, camera pull-back and surge on boosts, a roll into drifts, and layered camera shake (top-speed rumble, grass, mini-turbos, dash panels, landings, hits). Screen effects: zoom blur at the edges, anime speed lines tinted by boost level, and a boost flash. Boost flames coloured by spark level, drift smoke and grass/snow dust, wind streaks at high speed, plus a wind rush and boost whoosh. Corners get chevron signs and apex cones, and the straights get banners. **Settings → Speed effects** (Off / Low / Full) and **Motion blur** (on/off) for older phones or anyone who gets motion sick. Code: `scripts/fx.gd`, `shaders/speed_fx.gdshader`.
 
+### Cameras and look back
+Four cameras: **Close**, **Normal**, **Far** and **Bumper** (first person). Switch with **V**, the **CAM** button on phones, the pause menu or Settings. Hold **B** (or **LOOK** on phones) to look behind you; items fired while looking back go backwards.
+
 ## Online multiplayer
 
 **Play Online** on the title screen lets friends race each other in the browser.

@@ -157,9 +157,10 @@ func update(dt: float) -> void:
 	var drifting := p.drift_dir != 0
 	# --- FOV: widens with speed, punches out on boosts, a touch more while drifting
 	kick = maxf(0.0, kick - dt * 9.0)
-	var target := BASE_FOV + 13.0 * pow(minf(s, 1.3), 1.5) + (4.0 if boosting else 0.0) + (2.5 if drifting else 0.0) + kick
+	var base: float = BASE_FOV + (8.0 if race.cam_mode == 3 else 0.0)
+	var target := base + 13.0 * pow(minf(s, 1.3), 1.5) + (4.0 if boosting else 0.0) + (2.5 if drifting else 0.0) + kick
 	if lite:
-		target = BASE_FOV + (target - BASE_FOV) * 0.6
+		target = base + (target - base) * 0.6
 	fov = lerpf(fov, minf(target, 96.0), minf(1.0, 6.0 * dt))
 	race.cam.fov = fov
 	# --- camera distance/height: lower and further back at speed, surge on boosts

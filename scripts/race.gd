@@ -43,6 +43,10 @@ var aim := 0
 var touch_steer := 0.0
 var touch_brake := false
 var touch_drift := false
+var touch_back := false
+## Camera modes: 0 close, 1 normal, 2 far, 3 bumper (first person)
+const CAM_NAME := ["Close", "Normal", "Far", "Bumper"]
+var cam_mode := 1
 var settings := ConfigFile.new()
 var autotest := false
 var shots: Array = []
@@ -77,6 +81,7 @@ func _ready() -> void:
 	laps = settings.get_value("game", "laps", 3)
 	difficulty = settings.get_value("game", "difficulty", 1)
 	speed_class = clampi(int(settings.get_value("game", "speed_class", 1)), 0, 2)
+	cam_mode = clampi(int(settings.get_value("video", "cam_mode", 1)), 0, 3)
 	map_idx = settings.get_value("game", "map", 0)
 	Env.setup(self)
 	Env.set_shadows(settings.get_value("video", "shadows", true))
@@ -131,6 +136,8 @@ func _ready() -> void:
 	for arg in uargs:
 		if arg.begins_with("--speed="):
 			speed_class = clampi(int(arg.substr(8)), 0, 2)
+		if arg.begins_with("--cam="):
+			cam_mode = clampi(int(arg.substr(6)), 0, 3)
 	for arg in uargs:
 		if arg.begins_with("--name="):
 			settings.set_value("online", "name", arg.substr(7))
@@ -440,6 +447,8 @@ func vol_at(p: Vector2) -> float:
 func _unhandled_input(e: InputEvent) -> void:
 	if e.is_action_pressed("pause"):
 		toggle_pause()
+	if e.is_action_pressed("camera") and state in ["race", "finished", "countdown"]:
+		cycle_camera()
 	if e is InputEventKey and e.pressed and not e.echo:
 		if state == "countdown" and (e.physical_keycode == KEY_UP or e.physical_keycode == KEY_W):
 			gas_press_cd = cd
@@ -463,7 +472,26 @@ func toggle_pause() -> void:
 	paused = not paused
 	hud.show_pause(paused)
 
+func looking_back() -> bool:
+	return state in ["race", "finished", "countdown"] and player != null and (Input.is_action_pressed("look_back") or touch_back)
+
+func set_cam_mode(m: int) -> void:
+	cam_mode = clampi(m, 0, 3)
+	settings.set_value("video", "cam_mode", cam_mode)
+	settings.save("user://settings.cfg")
+	if player:
+		player.body.visible = true
+
+func cycle_camera() -> void:
+	set_cam_mode((cam_mode + 1) % 4)
+	Sfx.play("get", 0.4)
+	if state in ["race", "finished", "countdown"]:
+		msg("Camera: " + CAM_NAME[cam_mode], Color("9fe3ff"), 1.2)
+
 func aim_dir() -> int:
+	# looking back throws items backwards, like Mario Kart
+	if looking_back():
+		return -1
 	if Input.is_action_pressed("brake") or touch_brake or hud.joy_vy < -0.45:
 		return -1
 	if Input.is_action_pressed("accelerate") or hud.joy_vy > 0.45:
@@ -1027,22 +1055,42 @@ func _menu_cam() -> void:
 func _follow_cam(dt: float) -> void:
 	var P := player
 	var tp := P.ko_pos if P.ko > 0.0 else Vector3(P.pos.x, P.z, P.pos.y)
+	var back := looking_back() and P.ko <= 0.0
 	if P.ko <= 0.0:
 		cam_a += Kart.adiff(cam_a, P.a + fx.yaw_off) * minf(1.0, 5.0 * dt)
-	var dist := 9.0 if P.ko > 0.0 else 6.0 + fx.dist_extra
 	var f := Vector2(cos(cam_a), sin(cam_a))
-	var cp := Vector2(tp.x, tp.z) - f * dist
-	var nr := world.nearest_global(cp, 12.0)
-	var gh := world.terrain_h(cp.x, cp.y)
-	if nr.x >= 0:
-		gh = maxf(gh, world.ground(cp, nr).x)
-	var target_h := maxf(tp.y + (5.0 if P.ko > 0.0 else 2.8 + fx.height_off), gh + 1.2)
-	cam_h += (target_h - cam_h) * minf(1.0, 6.0 * dt)
-	cam_h = maxf(cam_h, gh + 1.0)
-	var jitter := Vector3(randf_range(-1, 1), randf_range(-1, 1), 0) * shake * 0.25 if fx.level == 0 else Vector3.ZERO
-	cam.global_position = Vector3(cp.x, cam_h, cp.y) + jitter
-	cam.look_at(Vector3(tp.x + f.x * 3.0, tp.y + 1.0, tp.z + f.y * 3.0))
+	var bumper := cam_mode == 3 and P.ko <= 0.0
+	P.body.visible = not bumper
+	# own smoke/flames would fill a bumper-cam rear view
+	for e in [P.smoke_l, P.smoke_r, P.flames]:
+		e.visible = not (bumper and back)
+	if bumper:
+		# first person from the kart's nose; follows its tilt, drift and spins
+		var xf := P.global_transform
+		var eye := xf * Vector3(0, 0.82, 1.15 if back else -1.0)
+		var look := xf * Vector3(0, 0.62, 14.0 if back else -14.0)
+		cam.global_position = eye
+		cam.look_at(look)
+	else:
+		# chase cameras: distance, height, look-ahead, look height
+		var prm: Array = [[4.4, 2.0, 2.5, 0.85], [6.0, 2.8, 3.0, 1.0], [9.0, 4.3, 4.0, 1.2]][mini(cam_mode, 2)]
+		var dist: float = 9.0 if P.ko > 0.0 else float(prm[0]) + fx.dist_extra * [0.7, 1.0, 1.25][mini(cam_mode, 2)]
+		var hgt: float = 5.0 if P.ko > 0.0 else float(prm[1]) + fx.height_off
+		var fd := -f if back else f
+		var cp := Vector2(tp.x, tp.z) - fd * dist
+		var nr := world.nearest_global(cp, 12.0)
+		var gh := world.terrain_h(cp.x, cp.y)
+		if nr.x >= 0:
+			gh = maxf(gh, world.ground(cp, nr).x)
+		var target_h := maxf(tp.y + hgt, gh + 1.2)
+		cam_h += (target_h - cam_h) * minf(1.0, 6.0 * dt)
+		cam_h = maxf(cam_h, gh + 1.0)
+		var jitter := Vector3(randf_range(-1, 1), randf_range(-1, 1), 0) * shake * 0.25 if fx.level == 0 else Vector3.ZERO
+		cam.global_position = Vector3(cp.x, cam_h, cp.y) + jitter
+		cam.look_at(Vector3(tp.x + fd.x * float(prm[2]), tp.y + float(prm[3]), tp.z + fd.y * float(prm[2])))
 	# speed effects: drift roll and shake, applied in the camera's own frame
+	var sk := 0.45 if bumper else 1.0
 	var cb := cam.global_basis.orthonormalized()
-	cam.global_position += cb * fx.shake_pos
-	cam.global_basis = (cb * Basis.from_euler(Vector3(fx.shake_rot.x, fx.shake_rot.y, fx.roll + fx.shake_rot.z))).orthonormalized()
+	cam.global_position += cb * fx.shake_pos * sk
+	var roll: float = fx.roll * (0.5 if bumper else 1.0) * (-1.0 if back else 1.0)
+	cam.global_basis = (cb * Basis.from_euler(Vector3(fx.shake_rot.x * sk, fx.shake_rot.y * sk, roll + fx.shake_rot.z * sk))).orthonormalized()

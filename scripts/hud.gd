@@ -275,9 +275,9 @@ func _build_title() -> void:
 	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	help.custom_minimum_size = Vector2(700, 0)
 	if touch_mode:
-		help.text = "Karts drive themselves. Touch the left side to steer (push up/down to aim items). ITEM fires, tap the slots up top to swap, DRIFT hops: hold it and steer into the bend until the sparks turn blue, orange then pink, then let go to boost."
+		help.text = "Karts drive themselves. Touch the left side to steer (push up/down to aim items). ITEM fires, hold LOOK to see behind you (items fire backwards), CAM changes the camera, tap the slots up top to swap, DRIFT hops: hold it and steer into the bend until the sparks turn blue, orange then pink, then let go to boost."
 	else:
-		help.text = "W / Up gas · S / Down brake · A D / Left Right steer · Shift hop/drift (steer into the bend for blue → orange → pink sparks, release to boost) · Space use item (hold Up/Down to aim) · Q swap item · R back to track · P pause · M mute"
+		help.text = "W / Up gas · S / Down brake · A D / Left Right steer · Shift hop/drift (steer into the bend for blue → orange → pink sparks, release to boost) · Space use item (hold Up/Down to aim) · Q swap item · V camera · B look back (items fire backwards) · R back to track · P pause · M mute"
 	vb.add_child(help)
 
 func _build_modes() -> void:
@@ -538,6 +538,7 @@ func _build_settings() -> void:
 	_seg(right, "Shadows:", ["Off", "On"], 1 if st.get_value("video", "shadows", true) else 0, func(i): set_shadows(i == 1))
 	_seg(right, "Speed effects:", ["Off", "Low", "Full"], race.fx.level, func(i): race.fx.set_level(i))
 	_seg(right, "Motion blur:", ["Off", "On"], 1 if race.fx.motion_blur else 0, func(i): race.fx.set_blur(i == 1))
+	_seg(right, "Camera:", race.CAM_NAME, race.cam_mode, func(i): race.set_cam_mode(i))
 	_back_button(vb)
 
 # ------------------------------------------------------------------ flow
@@ -566,6 +567,8 @@ func to_menu() -> void:
 
 func show_pause(on: bool) -> void:
 	pause_panel.visible = on
+	if on:
+		(pause_panel.get_meta("cam") as Button).text = "Camera: " + race.CAM_NAME[race.cam_mode]
 
 func _build_results() -> void:
 	results = _overlay()
@@ -591,10 +594,16 @@ func _build_pause() -> void:
 	var hb := _hbox(14)
 	var res := _button("Resume")
 	res.pressed.connect(func(): race.toggle_pause())
+	var camb := _button("Camera: " + race.CAM_NAME[race.cam_mode], Color("38b6a3"))
+	camb.pressed.connect(func():
+		race.cycle_camera()
+		camb.text = "Camera: " + race.CAM_NAME[race.cam_mode])
+	pause_panel.set_meta("cam", camb)
 	var quit := _button("Quit to Menu", Color("6c5ce7"))
 	pause_panel.set_meta("quit", quit)
 	quit.pressed.connect(func(): race.paused = false; pause_panel.visible = false; to_menu())
 	hb.add_child(res)
+	hb.add_child(camb)
 	hb.add_child(quit)
 	vb.add_child(hb)
 
@@ -704,6 +713,8 @@ func _btn_pos(name: String) -> Vector3:
 		"drift": return Vector3(W - 80, 200, 18)
 		"brake": return Vector3(W - 122, 205, 16)
 		"pause": return Vector3(W / 2.0 + 60, 18, 11)
+		"cam": return Vector3(W / 2.0 + 86, 18, 11)
+		"back": return Vector3(W - 30, 146, 15)
 	return Vector3.ZERO
 
 func _hit(name: String, p: Vector2) -> bool:
@@ -731,6 +742,12 @@ func _input(e: InputEvent) -> void:
 			elif _hit("pause", p):
 				role = "pause"
 				race.toggle_pause()
+			elif _hit("cam", p):
+				role = "cam"
+				race.cycle_camera()
+			elif _hit("back", p):
+				role = "back"
+				race.touch_back = true
 			elif p.y < 46 and absf(p.x - W / 2.0) < 42:
 				role = "slot"
 				race.swap_slot(race.player, 0 if p.x < W / 2.0 else 1)
@@ -745,6 +762,7 @@ func _input(e: InputEvent) -> void:
 			fingers.erase(e.index)
 			match role:
 				"drift": race.touch_drift = false
+				"back": race.touch_back = false
 				"brake": race.touch_brake = false
 				"joy":
 					joy_active = false
@@ -971,17 +989,21 @@ func _draw_minimap(o: Vector2, s: float) -> void:
 func _draw_touch() -> void:
 	if race.state != "race" and race.state != "countdown" and race.state != "finished":
 		return
-	for nm in ["brake", "drift", "item"]:
+	for nm in ["brake", "drift", "item", "back"]:
 		var b := _btn_pos(nm)
-		var held: bool = (nm == "brake" and race.touch_brake) or (nm == "drift" and race.touch_drift)
+		var held: bool = (nm == "brake" and race.touch_brake) or (nm == "drift" and race.touch_drift) or (nm == "back" and race.touch_back)
 		var base := Color(1, 0.31, 0.55, 0.5) if nm == "item" else Color(0.16, 0.09, 0.19, 0.35)
 		C(b.x, b.y, b.z, Color(1, 1, 1, 0.5) if held else base)
 		draw_arc(Vector2(b.x, b.y) * u, b.z * u, 0, TAU, 32, Color(1, 1, 1, 0.6), 2.0 * u)
-		T(nm.to_upper(), b.x, b.y + 3.5, 9 if nm != "item" else 12, HORIZONTAL_ALIGNMENT_CENTER)
+		T("LOOK" if nm == "back" else nm.to_upper(), b.x, b.y + 3.5, 9 if nm != "item" else 12, HORIZONTAL_ALIGNMENT_CENTER)
 	var pb := _btn_pos("pause")
 	C(pb.x, pb.y, pb.z, Color(0.16, 0.09, 0.19, 0.4))
 	draw_arc(Vector2(pb.x, pb.y) * u, pb.z * u, 0, TAU, 24, Color(1, 1, 1, 0.6), 1.5 * u)
 	T("II", pb.x, pb.y + 3.5, 9, HORIZONTAL_ALIGNMENT_CENTER)
+	var cbp := _btn_pos("cam")
+	C(cbp.x, cbp.y, cbp.z, Color(0.16, 0.09, 0.19, 0.4))
+	draw_arc(Vector2(cbp.x, cbp.y) * u, cbp.z * u, 0, TAU, 24, Color(1, 1, 1, 0.6), 1.5 * u)
+	T("CAM", cbp.x, cbp.y + 2.5, 6, HORIZONTAL_ALIGNMENT_CENTER)
 	if joy_active:
 		C(joy_origin.x, joy_origin.y, 26, Color(0.16, 0.09, 0.19, 0.25))
 		draw_arc(joy_origin * u, 26 * u, 0, TAU, 32, Color(1, 1, 1, 0.45), 2.0 * u)
