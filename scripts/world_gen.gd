@@ -100,6 +100,7 @@ func build(th: Dictionary) -> void:
 	_build_water()
 	_build_trees()
 	_build_pads()
+	_build_roadside()
 	_build_scenery()
 	var fracs: Array = [0.16, 0.4, 0.62, 0.84] if N * SPACING < 600.0 else [0.12, 0.27, 0.43, 0.58, 0.73, 0.88]
 	for f: float in fracs:
@@ -883,6 +884,118 @@ func _build_water() -> void:
 	add_child(w)
 
 # ------------------------------------------------------------------ trees
+## Roadside dressing that flicks past and sells the speed: chevron signs on
+## the outside of corners, cones at the apex, banners along the straights.
+func _build_roadside() -> void:
+	var turn := PackedFloat32Array()
+	turn.resize(N)
+	for k in N:
+		var t0 := T[(k - 10 + N) % N]
+		var t1 := T[(k + 10) % N]
+		turn[k] = t0.angle_to(t1)        # signed: + turns towards the +normal side
+	var boards: Array[Transform3D] = []
+	var bars: Array[Transform3D] = []
+	var sposts: Array[Transform3D] = []
+	var cones: Array[Transform3D] = []
+	var rings: Array[Transform3D] = []
+	var banner_xf: Array[Transform3D] = []
+	var bposts: Array[Transform3D] = []
+	var apex_done := -999
+	var last_banner := -999
+	var banner_side := 1.0
+	for k in N:
+		if k < 24 or k > N - 24:
+			continue                     # keep the start line clear
+		var tk := turn[k]
+		var nrm := Vector2(-T[k].y, T[k].x)
+		var h := TH[k]
+		if absf(tk) > 0.3 and k % 12 == 0:
+			# chevron sign on the outside, facing the karts coming in
+			var sd := -signf(tk)
+			var side := 1 if sd > 0.0 else 0
+			var q := P[k] + nrm * sd * (FENCE - 0.2)
+			if open_side[k * 2 + side] == 0 and not _in_other_road(q, k):
+				var x := Vector3(nrm.x, 0, nrm.y) * sd
+				var zf := -Vector3(T[k].x, 0, T[k].y)
+				var b := Basis(x, Vector3.UP, zf).orthonormalized()
+				var c := Vector3(q.x, h + 1.15, q.y)
+				boards.append(Transform3D(b.scaled(Vector3(1.4, 0.7, 0.06)), c))
+				sposts.append(Transform3D(b.scaled(Vector3(0.1, 1.0, 0.1)), Vector3(q.x, h + 0.5, q.y)))
+				# two white arrows pointing into the corner (towards -x of the board)
+				for ox: float in [-0.3, 0.3]:
+					for sg: float in [-1.0, 1.0]:
+						var rb := b * Basis(Vector3(0, 0, 1), sg * 0.8)
+						var off := b * Vector3(ox + 0.07, sg * 0.12, 0.05)
+						bars.append(Transform3D(rb.scaled(Vector3(0.44, 0.13, 0.02)), c + off))
+		if absf(tk) > 0.5 and absf(tk) >= absf(turn[(k - 1 + N) % N]) and absf(tk) >= absf(turn[(k + 1) % N]) and k - apex_done > 40:
+			# cones on the inside of the apex
+			apex_done = k
+			var sd2 := signf(tk)
+			if open_side[k * 2 + (1 if sd2 > 0.0 else 0)] == 0:
+				for o in [-4, 0, 4]:
+					var kk: int = (k + o + N) % N
+					var nn := Vector2(-T[kk].y, T[kk].x)
+					var qc := P[kk] + nn * sd2 * 6.55
+					if _in_other_road(qc, kk):
+						continue
+					cones.append(Transform3D(Basis(), Vector3(qc.x, TH[kk] + 0.28, qc.y)))
+					rings.append(Transform3D(Basis(), Vector3(qc.x, TH[kk] + 0.3, qc.y)))
+		if absf(tk) < 0.08 and absf(turn[(k + 30) % N]) < 0.1 and absf(turn[(k - 30 + N) % N]) < 0.1 and k - last_banner > 150:
+			# banner behind the fence on a straight
+			var sd3 := banner_side
+			var side3 := 1 if sd3 > 0.0 else 0
+			var qb := P[k] + nrm * sd3 * (FENCE + 1.1)
+			if open_side[k * 2 + side3] == 0 and not _in_other_road(qb, k):
+				last_banner = k
+				banner_side = -banner_side
+				var tx := Vector3(T[k].x, 0, T[k].y)
+				var face := -Vector3(nrm.x, 0, nrm.y) * sd3     # towards the road
+				# text reads left-to-right for a racer looking at it from the road
+				var bb := Basis((-face).cross(Vector3.UP), Vector3.UP, face).orthonormalized()
+				var bc := Vector3(qb.x, h + 1.55, qb.y)
+				banner_xf.append(Transform3D(bb, bc))
+				for e: float in [-2.3, 2.3]:
+					var pp := bc + tx * e
+					bposts.append(Transform3D(Basis().scaled(Vector3(0.12, 1.9, 0.12)), Vector3(pp.x, h + 0.95, pp.z)))
+	var cube := BoxMesh.new()
+	var ink := Color("2a1830")
+	if not boards.is_empty():
+		_multimesh(cube, boards, toon(Color("ff3355"), true, 0.0), "ChevronBoards")
+		_multimesh(cube, bars, toon(Color("fffdf5"), true, 0.0), "Chevrons")
+		_multimesh(cube, sposts, toon(Color("8a8496"), true, 0.02), "SignPosts")
+	if not cones.is_empty():
+		var cone := CylinderMesh.new()
+		cone.top_radius = 0.04
+		cone.bottom_radius = 0.24
+		cone.height = 0.56
+		cone.radial_segments = 8
+		var ring := CylinderMesh.new()
+		ring.top_radius = 0.135
+		ring.bottom_radius = 0.16
+		ring.height = 0.1
+		ring.radial_segments = 8
+		_multimesh(cone, cones, toon(Color("ff7a1a"), true, 0.03), "Cones")
+		_multimesh(ring, rings, toon(Color("fffdf5"), true, 0.0), "ConeStripes")
+	if not banner_xf.is_empty():
+		var bm := BoxMesh.new()
+		bm.size = Vector3(5.0, 0.95, 0.08)
+		var accent := Color(theme.hills[0]) if theme.has("hills") else Color("ff4f8b")
+		_multimesh(bm, banner_xf, toon(accent, true, 0.03), "Banners")
+		_multimesh(cube, bposts, toon(_c("post"), true, 0.02), "BannerPosts")
+		for xf in banner_xf:
+			var lb := Label3D.new()
+			lb.text = "CARNAGE KARTS"
+			lb.font = load("res://assets/fonts/Fredoka-SemiBold.ttf")
+			lb.font_size = 64
+			lb.pixel_size = 0.0085
+			lb.outline_size = 10
+			lb.outline_modulate = ink
+			lb.modulate = Color("fff3c4")
+			lb.shaded = false
+			lb.double_sided = false
+			lb.transform = Transform3D(xf.basis, xf.origin + xf.basis.z * 0.05)
+			add_child(lb)
+
 ## Dash panels: Vector3(first sample, last sample, lateral centre).
 var pads: Array[Vector3] = []
 const PAD_HALF_LEN := 6        # samples either side of the centre (0.5 m each)

@@ -50,6 +50,10 @@ var shield := 0.0
 var boost := 0.0
 var last_pad := -1
 var air_n := 0
+var flames: CPUParticles3D
+var smoke_l: CPUParticles3D
+var smoke_r: CPUParticles3D
+var boost_col := Color("ffb347")   # flame colour of the current boost
 var tilt_n := Vector3.UP     # smoothed ground normal the kart leans to
 var pitch_v := 0.0           # nose pitch while airborne
 var items: Array = [null, null]
@@ -138,6 +142,7 @@ func setup(r: Node, w: WorldGen, species: Dictionary, player: bool, slot: int) -
 	shield_mesh.material_override = mat
 	shield_mesh.position.y = 0.75
 	shield_mesh.visible = false
+	_make_trails()
 	add_child(shield_mesh)
 	skill = 1.0 if player else [0.9, 0.94, 0.92, 0.96, 0.89][slot % 5]
 	lane_off = (randf() - 0.5) * 4.0
@@ -261,6 +266,7 @@ func step(dt: float, inp: Dictionary) -> void:
 				if is_player:
 					Sfx.play("bump")
 					race.shake = maxf(race.shake, 0.25)
+					race.fx.event("bump")
 			else:
 				speed *= 1.0 - imp * 0.5
 				var tv := v - w * vn
@@ -307,6 +313,8 @@ func step(dt: float, inp: Dictionary) -> void:
 			var impact := vz - land_slope * speed
 			if impact < -10.0:
 				squash = minf(1.0, -impact / 35.0)
+			if is_player and impact < -8.0:
+				race.fx.event("land", -impact / 45.0)
 			if is_player and impact < -17.0:
 				race.shake = maxf(race.shake, 0.15)
 				Sfx.play("bump")
@@ -331,7 +339,7 @@ func step(dt: float, inp: Dictionary) -> void:
 		if on_ground and absf(speed) > 2.0 and randf() < 0.5:
 			var side := Vector2(-sin(a), cos(a)) * 0.6
 			race.gore.track(pos + side * (1.0 if randf() < 0.5 else -1.0), z, a, bloody_tyres / 2.5)
-	if boost > 0.0 and randf() < 0.8:
+	if boost > 0.0 and randf() < 0.25:
 		race.gore.spark(Vector3(pos.x, z + 0.4, pos.y) - Vector3(cos(a), 0, sin(a)) * 1.1, Color.from_hsv(randf(), 0.5, 1.0))
 	if absf(nr.y) > WorldGen.HALF + 1.5:
 		off_t += dt
@@ -345,7 +353,10 @@ func step(dt: float, inp: Dictionary) -> void:
 	if pad >= 0:
 		if pad != last_pad and is_player:
 			Sfx.play("boost", 1.1)
+			Sfx.play("whoosh", 0.9)
+			race.fx.event("pad")
 		boost = maxf(boost, 1.1)
+		boost_col = Color("ffd24a")
 	last_pad = pad
 
 ## Mario Kart 8 style drift: press to hop, hold a direction to lock the drift,
@@ -383,9 +394,12 @@ func _drift(dt: float, inp: Dictionary, thr: float, st: float, surf: int) -> voi
 	if not held or cancel:
 		if not cancel and drift_tier > 0:
 			boost = maxf(boost, TIER_BOOST[drift_tier])
+			boost_col = TIER_COL[drift_tier]
 			mt_count[drift_tier] += 1
 			if is_player:
 				Sfx.play("boost", 0.6 + 0.2 * drift_tier)
+				Sfx.play("whoosh", 0.35 + 0.15 * drift_tier)
+				race.fx.event("mt", drift_tier)
 		drift_dir = 0
 		drift_t = 0.0
 		drift_tier = 0
@@ -529,6 +543,87 @@ func _clear_motion_visuals() -> void:
 	tilt_n = Vector3.UP
 	pitch_v = 0.0
 
+## Exhaust flames for boosts and smoke/dust puffs from the back wheels. They
+## emit in world space, so trails stay behind as the kart drives on.
+func _make_trails() -> void:
+	flames = _emitter(0.17, 36, 0.22)
+	flames.position = Vector3(0, 0.48, 1.05)       # kart local: +Z is the back
+	flames.direction = Vector3(0, 0.15, 1).normalized()
+	flames.spread = 10.0
+	flames.initial_velocity_min = 5.0
+	flames.initial_velocity_max = 8.0
+	flames.gravity = Vector3(0, 1.5, 0)
+	flames.scale_amount_curve = _curve(1.0, 0.15)
+	smoke_l = _emitter(0.25, 16, 0.65)
+	smoke_r = _emitter(0.25, 16, 0.65)
+	smoke_l.position = Vector3(-0.5, 0.15, 0.8)
+	smoke_r.position = Vector3(0.5, 0.15, 0.8)
+	for e in [smoke_l, smoke_r]:
+		e.direction = Vector3(0, 0.6, 1).normalized()
+		e.spread = 35.0
+		e.initial_velocity_min = 0.6
+		e.initial_velocity_max = 2.0
+		e.gravity = Vector3(0, 1.1, 0)
+		e.scale_amount_curve = _curve(0.5, 1.7)
+
+func _emitter(radius: float, amount: int, life: float) -> CPUParticles3D:
+	var e := CPUParticles3D.new()
+	var m := SphereMesh.new()
+	m.radius = radius
+	m.height = radius * 2.0
+	m.radial_segments = 6
+	m.rings = 3
+	e.mesh = m
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.vertex_color_use_as_albedo = true
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	e.material_override = mat
+	e.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	e.amount = amount
+	e.lifetime = life
+	e.local_coords = false
+	e.emitting = false
+	add_child(e)
+	return e
+
+static func _curve(a: float, b: float) -> Curve:
+	var c := Curve.new()
+	c.max_value = 2.0
+	c.add_point(Vector2(0, a))
+	c.add_point(Vector2(1, b))
+	return c
+
+static func _ramp(c0: Color, c1: Color) -> Gradient:
+	var g := Gradient.new()
+	g.set_color(0, c0)
+	g.set_color(1, c1)
+	return g
+
+func _update_trails() -> void:
+	var fx_on: bool = race.fx == null or race.fx.level > 0
+	var alive := ko <= 0.0 and visible
+	var boosting := boost > 0.0 and alive and fx_on
+	if boosting != flames.emitting:
+		flames.emitting = boosting
+	if boosting:
+		flames.color_ramp = _ramp(boost_col.lightened(0.35), Color(boost_col.r, boost_col.g * 0.5, boost_col.b * 0.6, 0.0))
+	# drift smoke, or dirt/snow kicked up on the grass
+	var surf := int(world.ground(pos, nr).y) if alive else 1
+	var drifting := drift_dir != 0 and on_ground
+	var dusty := surf == 0 and on_ground and absf(speed) > 5.0
+	var puff := alive and fx_on and (drifting or dusty)
+	if puff:
+		var c := Color(0.95, 0.95, 0.97, 0.38)
+		if dusty and not drifting:
+			c = Tracks.col(world.theme, "grass_b").lerp(Tracks.col(world.theme, "sand"), 0.5)
+			c.a = 0.5
+		var g := _ramp(c, Color(c.r, c.g, c.b, 0.0))
+		smoke_l.color_ramp = g
+		smoke_r.color_ramp = g
+	smoke_l.emitting = puff and (drifting or dusty)
+	smoke_r.emitting = puff
+
 func knock_out() -> void:
 	ko = 1.9
 	drown = false
@@ -577,7 +672,7 @@ func _update_tilt(dt: float) -> void:
 		var fwd3 := Vector3(cos(a), 0, sin(a))
 		pitch_v = lerpf(pitch_v, clampf(vz * 0.025, -0.35, 0.3), minf(1.0, 6.0 * dt))
 		target = (Vector3.UP - fwd3 * pitch_v).normalized()
-	tilt_n = tilt_n.slerp(target, minf(1.0, (14.0 if on_ground else 5.0) * dt)).normalized()
+	tilt_n = tilt_n.lerp(target, minf(1.0, (14.0 if on_ground else 5.0) * dt)).normalized()
 
 func sync_visual(dt: float) -> void:
 	anim_t += dt
@@ -607,6 +702,7 @@ func sync_visual(dt: float) -> void:
 	for s in spins:
 		s.rotation.x -= speed / 0.25 * dt
 	shield_mesh.visible = shield > 0.0 and (shield > 2.0 or int(anim_t * 10.0) % 2 == 0)
+	_update_trails()
 
 # ------------------------------------------------------------------ online
 ## State sent to other players (slot first).

@@ -30,6 +30,9 @@ It uses the **Compatibility** renderer so the same project runs on desktop, phon
 ### Speed classes
 Pick **Eco**, **Normal** or **Pro Sport** on the track screen (or in Settings), like 50cc / 100cc / 150cc. Eco is the original speed, Normal is 25% faster and Pro Sport 50% faster, with slightly sharper steering in the faster classes. Every kart, AI included, uses the same class; online the host picks it in the lobby (**Speed** button). Time trial records are kept per class.
 
+### Speed effects
+Dynamic FOV, camera pull-back and surge on boosts, a roll into drifts, and layered camera shake (top-speed rumble, grass, mini-turbos, dash panels, landings, hits). Screen effects: zoom blur at the edges, anime speed lines tinted by boost level, and a boost flash. Boost flames coloured by spark level, drift smoke and grass/snow dust, wind streaks at high speed, plus a wind rush and boost whoosh. Corners get chevron signs and apex cones, and the straights get banners. **Settings → Speed effects** (Off / Low / Full) and **Motion blur** (on/off) for older phones or anyone who gets motion sick. Code: `scripts/fx.gd`, `shaders/speed_fx.gdshader`.
+
 ## Online multiplayer
 
 **Play Online** on the title screen lets friends race each other in the browser.

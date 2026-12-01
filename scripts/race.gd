@@ -64,6 +64,7 @@ var gp_last: Array = []                   # last race: [{sp_idx, place, pts}]
 var tt_record := false
 var menu_view := "orbit"                  # "orbit" (track) or "garage" (character showcase)
 var net: Net
+var fx: Fx
 var net_roster: Array = []                 # online: [[sp_idx, owner net id], ...] per grid slot
 var net_diff := 1
 var pid_n := 0
@@ -90,6 +91,9 @@ func _ready() -> void:
 	cam.fov = 72.0
 	cam.far = 600.0
 	add_child(cam)
+	fx = Fx.new()
+	add_child(fx)
+	fx.setup(self)
 	load_map(map_idx)
 	hud = Hud.new()
 	var layer := CanvasLayer.new()
@@ -552,7 +556,11 @@ func _fire(k: Kart, it: String, aim_d: int, forced_target: Kart, pid: int) -> vo
 			if k.is_player: Sfx.play("bump")
 		"boost":
 			k.boost = 2.2
-			if k.is_player: Sfx.play("boost")
+			k.boost_col = Color("ff9a3c")
+			if k.is_player:
+				Sfx.play("boost")
+				Sfx.play("whoosh", 0.8)
+				fx.event("boost")
 		"shield":
 			k.shield = 10.0
 			if k.is_player: Sfx.play("shield")
@@ -643,6 +651,10 @@ func splat_kart(k: Kart, by: Kart, type: String, dir_a: float) -> void:
 	if by and by != k:
 		by.kills += 1
 	var p3 := Vector3(k.pos.x, k.z + 0.8, k.pos.y)
+	if k.is_player:
+		fx.event("hit")
+	elif cam and Vector2(cam.global_position.x, cam.global_position.z).distance_to(k.pos) < 14.0:
+		fx.event("bump")
 	gore.splat(p3, k.sp, dir_a)
 	if type == "rocket" or type == "mine":
 		gore.explosion(p3)
@@ -804,6 +816,7 @@ func _process(dt: float) -> void:
 	msgs = msgs.filter(func(m): return m.t > 0.0)
 	shake = maxf(0.0, shake - dt * 1.4)
 	hit_flash = maxf(0.0, hit_flash - dt * 1.8)
+	fx.update(dt)
 	_follow_cam(dt)
 	Sfx.engine_update((state == "race" or state == "countdown") and player.ko <= 0.0, player.speed, player.boost > 0.0)
 	hud.queue_redraw()
@@ -1015,17 +1028,21 @@ func _follow_cam(dt: float) -> void:
 	var P := player
 	var tp := P.ko_pos if P.ko > 0.0 else Vector3(P.pos.x, P.z, P.pos.y)
 	if P.ko <= 0.0:
-		cam_a += Kart.adiff(cam_a, P.a) * minf(1.0, 5.0 * dt)
-	var dist := 9.0 if P.ko > 0.0 else 6.0
+		cam_a += Kart.adiff(cam_a, P.a + fx.yaw_off) * minf(1.0, 5.0 * dt)
+	var dist := 9.0 if P.ko > 0.0 else 6.0 + fx.dist_extra
 	var f := Vector2(cos(cam_a), sin(cam_a))
 	var cp := Vector2(tp.x, tp.z) - f * dist
 	var nr := world.nearest_global(cp, 12.0)
 	var gh := world.terrain_h(cp.x, cp.y)
 	if nr.x >= 0:
 		gh = maxf(gh, world.ground(cp, nr).x)
-	var target_h := maxf(tp.y + (5.0 if P.ko > 0.0 else 2.8), gh + 1.2)
+	var target_h := maxf(tp.y + (5.0 if P.ko > 0.0 else 2.8 + fx.height_off), gh + 1.2)
 	cam_h += (target_h - cam_h) * minf(1.0, 6.0 * dt)
 	cam_h = maxf(cam_h, gh + 1.0)
-	var jitter := Vector3(randf_range(-1, 1), randf_range(-1, 1), 0) * shake * 0.25
+	var jitter := Vector3(randf_range(-1, 1), randf_range(-1, 1), 0) * shake * 0.25 if fx.level == 0 else Vector3.ZERO
 	cam.global_position = Vector3(cp.x, cam_h, cp.y) + jitter
 	cam.look_at(Vector3(tp.x + f.x * 3.0, tp.y + 1.0, tp.z + f.y * 3.0))
+	# speed effects: drift roll and shake, applied in the camera's own frame
+	var cb := cam.global_basis.orthonormalized()
+	cam.global_position += cb * fx.shake_pos
+	cam.global_basis = (cb * Basis.from_euler(Vector3(fx.shake_rot.x, fx.shake_rot.y, fx.roll + fx.shake_rot.z))).orthonormalized()

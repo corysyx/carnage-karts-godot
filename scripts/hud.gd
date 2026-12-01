@@ -511,19 +511,33 @@ func _build_settings() -> void:
 	var vb: VBoxContainer = o.get_meta("vb")
 	vb.add_child(_label("Settings", 46, YELLOW, 14))
 	var st: ConfigFile = race.settings
-	_seg(vb, "Gore:", ["Off", "On", "Extra"], race.gore_level, func(i): race.gore_level = i; race.gore.level = i; race.save_settings())
-	_seg(vb, "Difficulty:", ["Easy", "Normal", "Hard"], race.difficulty, func(i): race.difficulty = i; race.save_settings())
-	_seg(vb, "Speed:", race.SPEED_NAME, race.speed_class, func(i): race.speed_class = i; race.save_settings())
-	_seg(vb, "Laps:", ["1", "2", "3", "4", "5"], race.laps - 1, func(i): race.laps = i + 1; race.save_settings())
+	# two columns so everything fits on a phone screen without scrolling
+	var cols := HBoxContainer.new()
+	cols.add_theme_constant_override("separation", 34)
+	cols.alignment = BoxContainer.ALIGNMENT_CENTER
+	var left := VBoxContainer.new()
+	var right := VBoxContainer.new()
+	for c in [left, right]:
+		c.add_theme_constant_override("separation", 12)
+		cols.add_child(c)
+	vb.add_child(cols)
+	left.add_child(_label("Game", 22, Color("ffd2a0"), 6))
+	right.add_child(_label("Graphics", 22, Color("ffd2a0"), 6))
+	_seg(left, "Gore:", ["Off", "On", "Extra"], race.gore_level, func(i): race.gore_level = i; race.gore.level = i; race.save_settings())
+	_seg(left, "Difficulty:", ["Easy", "Normal", "Hard"], race.difficulty, func(i): race.difficulty = i; race.save_settings())
+	_seg(left, "Speed:", race.SPEED_NAME, race.speed_class, func(i): race.speed_class = i; race.save_settings())
+	_seg(left, "Laps:", ["1", "2", "3", "4", "5"], race.laps - 1, func(i): race.laps = i + 1; race.save_settings())
 	var vols := [0.0, 0.35, 0.7, 1.0]
 	var vcur := 3
 	for i in vols.size():
 		if absf(vols[i] - Sfx.volume) < 0.05:
 			vcur = i
-	_seg(vb, "Sound:", ["Off", "Low", "Medium", "High"], vcur, func(i): Sfx.volume = vols[i]; st.set_value("audio", "volume", vols[i]); st.save("user://settings.cfg"); Sfx.play("pick"))
-	_seg(vb, "CRT filter:", ["Off", "On"], 1 if st.get_value("video", "crt", true) else 0, func(i): set_crt(i == 1))
-	_seg(vb, "Anti-aliasing:", ["Off", "On"], 1 if st.get_value("video", "aa", true) else 0, func(i): set_aa(i == 1))
-	_seg(vb, "Shadows:", ["Off", "On"], 1 if st.get_value("video", "shadows", true) else 0, func(i): set_shadows(i == 1))
+	_seg(left, "Sound:", ["Off", "Low", "Medium", "High"], vcur, func(i): Sfx.volume = vols[i]; st.set_value("audio", "volume", vols[i]); st.save("user://settings.cfg"); Sfx.play("pick"))
+	_seg(right, "CRT filter:", ["Off", "On"], 1 if st.get_value("video", "crt", true) else 0, func(i): set_crt(i == 1))
+	_seg(right, "Anti-aliasing:", ["Off", "On"], 1 if st.get_value("video", "aa", true) else 0, func(i): set_aa(i == 1))
+	_seg(right, "Shadows:", ["Off", "On"], 1 if st.get_value("video", "shadows", true) else 0, func(i): set_shadows(i == 1))
+	_seg(right, "Speed effects:", ["Off", "Low", "Full"], race.fx.level, func(i): race.fx.set_level(i))
+	_seg(right, "Motion blur:", ["Off", "On"], 1 if race.fx.motion_blur else 0, func(i): race.fx.set_blur(i == 1))
 	_back_button(vb)
 
 # ------------------------------------------------------------------ flow

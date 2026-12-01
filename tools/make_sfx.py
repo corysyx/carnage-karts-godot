@@ -40,3 +40,16 @@ n = int(SR*.55); save('splash', lowpass(noise(.55), 1200) * env(n, curve=4), .7)
 # engine loop: whole number of cycles so it loops cleanly
 f = 55.0; d = 1.0; x = sweep(f, f, d, 'saw') + .5 * sweep(f * 2, f * 2, d, 'saw'); save('engine', lowpass(x, 520), .5)
 print('ok')
+
+# --- speed effects (added with the sense-of-speed update) ---
+# wind: 2 s of filtered noise that loops seamlessly (crossfaded ends)
+d = 2.0; n = int(SR * d); x = noise(d + .4)
+x = lowpass(x, 900) - .6 * lowpass(x, 180)
+fade = int(SR * .3)
+w = x[:n].copy(); w[:fade] = w[:fade] * np.linspace(0, 1, fade) + x[n:n + fade] * np.linspace(1, 0, fade)
+save('wind', w, .7)
+# whoosh: noise swelling and sweeping up, then away
+n = int(SR * .55); tt = np.linspace(0, 1, n)
+wh = lowpass(noise(.55), 1800) * np.sin(np.pi * tt) ** 1.5
+wh += .25 * sweep(180, 520, .55, 'saw') * np.sin(np.pi * tt) ** 2
+save('whoosh', wh, .75)
