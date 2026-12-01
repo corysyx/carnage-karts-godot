@@ -435,6 +435,7 @@ func respawn() -> void:
 	invuln = 1.6
 	ko = 0.0
 	spin = 0.0
+	_clear_motion_visuals()
 	off_t = 0.0
 	drown = false
 	stuck_t = 0.0
@@ -515,6 +516,19 @@ func _set_wreck(on: bool) -> void:
 				mat.set_meta("col", mat.get_shader_parameter("albedo"))
 			mat.set_shader_parameter("albedo", Color("3d3244") if on else mat.get_meta("col"))
 
+## Spins, drifts and leans all add their own twist to how the kart is drawn.
+## A knockout cuts them off mid-way, so reset them or the kart comes back
+## stuck at an angle.
+func _clear_motion_visuals() -> void:
+	spin_a = 0.0
+	drift_dir = 0
+	drift_in = 0.0
+	drift_vis = 0.0
+	steer_vis = 0.0
+	squash = 0.0
+	tilt_n = Vector3.UP
+	pitch_v = 0.0
+
 func knock_out() -> void:
 	ko = 1.9
 	drown = false
@@ -528,6 +542,7 @@ func knock_out() -> void:
 	roulette = 0.0
 	shield = 0.0
 	spin = 0.0
+	_clear_motion_visuals()
 	kos += 1
 	_set_wreck(true)
 	bone.visible = race.gore_level > 0

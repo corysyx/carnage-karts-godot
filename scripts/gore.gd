@@ -40,6 +40,11 @@ func setup(r: Node, w: WorldGen) -> void:
 	var disc := CylinderMesh.new()
 	disc.top_radius = 1.0; disc.bottom_radius = 1.0; disc.height = 0.01; disc.radial_segments = 10; disc.rings = 1
 	mm_dec = _mm(disc, MAX_D, false)
+	# Splats don't write depth: they're drawn in a fixed order on top of the
+	# ground, so overlapping ones never flicker; fences and karts still hide them.
+	var dm: StandardMaterial3D = (get_child(get_child_count() - 1) as MultiMeshInstance3D).material_override
+	dm.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	dm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA   # drawn after all solid geometry
 
 func _mm(mesh: Mesh, n: int, lit: bool) -> MultiMesh:
 	var mm := MultiMesh.new()
@@ -132,16 +137,23 @@ func stain(xz: Vector2, y: float, r: float, strength: float) -> void:
 	if level == 0:
 		return
 	var nr := world.nearest_global(xz, 10.0)
-	var gy := y
 	if nr.x >= 0:
-		gy = world.ground(xz, nr).x
-	else:
-		gy = world.terrain_h(xz.x, xz.y)
+		# keep splats off the fence: shrink ones that would spill past it
+		var lat := absf(nr.y)
+		if lat < WorldGen.FENCE and not world.is_open(int(nr.x), nr.y):
+			r = minf(r, maxf(0.15, (WorldGen.FENCE - 0.25 - lat) / 1.25))
+	var gy := _gnd(xz, nr)
+	# tilt the splat to the ground under it
+	var gx := _gnd(xz + Vector2(0.5, 0), nr) - _gnd(xz - Vector2(0.5, 0), nr)
+	var gz := _gnd(xz + Vector2(0, 0.5), nr) - _gnd(xz - Vector2(0, 0.5), nr)
+	var n := Vector3(-gx, 1.0, -gz).normalized()
 	var k := dec_n % MAX_D
 	var col: Color = BLOOD[randi() % 4].darkened(randf() * 0.2)
 	col.a = 1.0
 	var b := Basis(Vector3.UP, randf() * TAU).scaled(Vector3(r * randf_range(0.8, 1.25), 1, r * randf_range(0.6, 1.0)))
-	mm_dec.set_instance_transform(k, Transform3D(b, Vector3(xz.x, gy + 0.03 + (k % 7) * 0.002, xz.y)))
+	if n.y < 0.9999:
+		b = Basis(Quaternion(Vector3.UP, n)) * b
+	mm_dec.set_instance_transform(k, Transform3D(b, Vector3(xz.x, gy + 0.04, xz.y)))
 	mm_dec.set_instance_color(k, col.lerp(Color("5a0610"), 1.0 - strength))
 	dec_n += 1
 	mm_dec.visible_instance_count = mini(dec_n, MAX_D)
@@ -157,6 +169,11 @@ func track(xz: Vector2, y: float, a: float, s: float) -> void:
 	mm_dec.set_instance_color(k, Color("8a0a14").lerp(Color("5a1018"), 1.0 - s))
 	dec_n += 1
 	mm_dec.visible_instance_count = mini(dec_n, MAX_D)
+
+func _gnd(xz: Vector2, nr: Vector3) -> float:
+	if nr.x >= 0:
+		return world.ground(xz, world.nearest_local(xz, int(nr.x), 4)).x
+	return world.terrain_h(xz.x, xz.y)
 
 func blood_near(xz: Vector2) -> bool:
 	return dec_cells.has(Vector2i(floori(xz.x), floori(xz.y)))
