@@ -55,7 +55,7 @@ var laps := 3
 var difficulty := 1
 ## Speed classes (like 50cc / 100cc / 150cc).
 const SPEED_NAME := ["Eco", "Normal", "Pro Sport"]
-const SPEED_MUL := [0.8, 1.0, 1.22]
+const SPEED_MUL := [1.0, 1.25, 1.5]
 var speed_class := 1
 var net_speed := 1
 var gp_round := 0
@@ -417,7 +417,7 @@ func _on_results() -> void:
 
 ## Time trial records are kept per track and per speed class.
 func record_key(i: int) -> String:
-	return "tt2_%d" % i + ["_eco", "", "_pro"][speed_class]
+	return "tt3_%d" % i + ["_eco", "", "_pro"][speed_class]
 
 func record_for(i: int) -> float:
 	return settings.get_value("records", record_key(i), -1.0)
