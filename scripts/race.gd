@@ -1067,14 +1067,14 @@ func _follow_cam(dt: float) -> void:
 	if bumper:
 		# first person from the kart's nose; follows its tilt, drift and spins
 		var xf := P.global_transform
-		var eye := xf * Vector3(0, 0.82, 1.15 if back else -1.0)
-		var look := xf * Vector3(0, 0.62, 14.0 if back else -14.0)
+		var eye := xf * Vector3(0, 1.4, 1.15 if back else -0.9)
+		var look := xf * Vector3(0, 0.95, 14.0 if back else -14.0)
 		cam.global_position = eye
 		cam.look_at(look)
 	else:
 		# chase cameras: distance, height, look-ahead, look height
-		var prm: Array = [[4.4, 2.0, 2.5, 0.85], [6.0, 2.8, 3.0, 1.0], [9.0, 4.3, 4.0, 1.2]][mini(cam_mode, 2)]
-		var dist: float = 9.0 if P.ko > 0.0 else float(prm[0]) + fx.dist_extra * [0.7, 1.0, 1.25][mini(cam_mode, 2)]
+		var prm: Array = [[3.3, 1.55, 2.0, 0.75], [4.4, 2.0, 2.5, 0.85], [6.0, 2.8, 3.0, 1.0]][mini(cam_mode, 2)]
+		var dist: float = 9.0 if P.ko > 0.0 else float(prm[0]) + fx.dist_extra * [0.55, 0.7, 1.0][mini(cam_mode, 2)]
 		var hgt: float = 5.0 if P.ko > 0.0 else float(prm[1]) + fx.height_off
 		var fd := -f if back else f
 		var cp := Vector2(tp.x, tp.z) - fd * dist
