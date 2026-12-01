@@ -79,6 +79,14 @@ func setup(r: Node) -> void:
 	for i in STREAKS:
 		streak_pos.append(_new_streak(randf_range(-30.0, 4.0)))
 
+## Resting field of view for the current camera: Close is a zoomed-in
+## version of the chase view, Bumper is a bit wider.
+func mode_fov() -> float:
+	match int(race.cam_mode):
+		0: return 50.0
+		3: return BASE_FOV + 8.0
+	return BASE_FOV
+
 func set_level(l: int) -> void:
 	level = l
 	race.settings.set_value("video", "speed_fx", l)
@@ -137,7 +145,7 @@ func update(dt: float) -> void:
 	var p: Kart = race.player
 	var racing: bool = race.state in ["race", "finished", "countdown"] and p != null
 	if not racing or level == 0:
-		fov = lerpf(fov, BASE_FOV, minf(1.0, 4.0 * dt))
+		fov = lerpf(fov, mode_fov() if racing else BASE_FOV, minf(1.0, 4.0 * dt))
 		dist_extra = 0.0
 		height_off = 0.0
 		roll = 0.0
@@ -157,11 +165,13 @@ func update(dt: float) -> void:
 	var drifting := p.drift_dir != 0
 	# --- FOV: widens with speed, punches out on boosts, a touch more while drifting
 	kick = maxf(0.0, kick - dt * 9.0)
-	var base: float = BASE_FOV + (8.0 if race.cam_mode == 3 else 0.0)
-	var target := base + 13.0 * pow(minf(s, 1.3), 1.5) + (4.0 if boosting else 0.0) + (2.5 if drifting else 0.0) + kick
+	var base: float = mode_fov()
+	# speed widening scales with the camera's own view (Close is zoomed in)
+	var k := base / BASE_FOV
+	var target := base + (13.0 * pow(minf(s, 1.3), 1.5) + (4.0 if boosting else 0.0) + (2.5 if drifting else 0.0) + kick) * k
 	if lite:
 		target = base + (target - base) * 0.6
-	fov = lerpf(fov, minf(target, 96.0), minf(1.0, 6.0 * dt))
+	fov = lerpf(fov, minf(target, base + 24.0 * k), minf(1.0, 6.0 * dt))
 	race.cam.fov = fov
 	# --- camera distance/height: lower and further back at speed, surge on boosts
 	surge = maxf(0.0, surge - dt * 2.4)

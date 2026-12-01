@@ -1074,8 +1074,9 @@ func _follow_cam(dt: float) -> void:
 		cam.look_at(look)
 	else:
 		# chase cameras: distance, height, look-ahead, look height
-		var prm: Array = [[3.3, 1.55, 2.0, 0.75], [4.4, 2.0, 2.5, 0.85], [6.0, 2.8, 3.0, 1.0]][mini(cam_mode, 2)]
-		var dist: float = 9.0 if P.ko > 0.0 else float(prm[0]) + fx.dist_extra * [0.55, 0.7, 1.0][mini(cam_mode, 2)]
+		# Close is Normal's camera zoomed in (narrower view, aimed a touch higher)
+		var prm: Array = [[4.4, 2.0, 2.5, 1.1], [4.4, 2.0, 2.5, 0.85], [6.0, 2.8, 3.0, 1.0]][mini(cam_mode, 2)]
+		var dist: float = 9.0 if P.ko > 0.0 else float(prm[0]) + fx.dist_extra * [0.45, 0.7, 1.0][mini(cam_mode, 2)]
 		var hgt: float = 5.0 if P.ko > 0.0 else float(prm[1]) + fx.height_off
 		var fd := -f if back else f
 		var cp := Vector2(tp.x, tp.z) - fd * dist
