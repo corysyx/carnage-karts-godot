@@ -53,6 +53,11 @@ var map_idx := 0
 var loaded_map := -1
 var laps := 3
 var difficulty := 1
+## Speed classes (like 50cc / 100cc / 150cc).
+const SPEED_NAME := ["Eco", "Normal", "Pro Sport"]
+const SPEED_MUL := [0.8, 1.0, 1.22]
+var speed_class := 1
+var net_speed := 1
 var gp_round := 0
 var gp_points := [0, 0, 0, 0, 0, 0]      # by species index
 var gp_last: Array = []                   # last race: [{sp_idx, place, pts}]
@@ -70,6 +75,7 @@ func _ready() -> void:
 	selected = settings.get_value("game", "critter", 0)
 	laps = settings.get_value("game", "laps", 3)
 	difficulty = settings.get_value("game", "difficulty", 1)
+	speed_class = clampi(int(settings.get_value("game", "speed_class", 1)), 0, 2)
 	map_idx = settings.get_value("game", "map", 0)
 	Env.setup(self)
 	Env.set_shadows(settings.get_value("video", "shadows", true))
@@ -119,6 +125,9 @@ func _ready() -> void:
 	if "--autotest" in uargs:
 		autotest = true
 	for arg in uargs:
+		if arg.begins_with("--speed="):
+			speed_class = clampi(int(arg.substr(8)), 0, 2)
+	for arg in uargs:
 		if arg.begins_with("--name="):
 			settings.set_value("online", "name", arg.substr(7))
 	for arg in uargs:
@@ -146,6 +155,7 @@ func save_settings() -> void:
 	settings.set_value("game", "gore", gore_level)
 	settings.set_value("game", "laps", laps)
 	settings.set_value("game", "difficulty", difficulty)
+	settings.set_value("game", "speed_class", speed_class)
 	settings.set_value("game", "map", map_idx)
 	settings.save("user://settings.cfg")
 
@@ -181,6 +191,13 @@ func load_map(i: int) -> void:
 	_build_boxes()
 	loaded_map = map_idx
 	_spawn_racers(true)
+
+## The speed class in use (the host's, online).
+func cur_speed() -> int:
+	return net_speed if online() else speed_class
+
+func speed_mul() -> float:
+	return SPEED_MUL[cur_speed()]
 
 func online() -> bool:
 	return net != null and net.in_race
@@ -264,7 +281,8 @@ func _spawn_online() -> void:
 	cam_a = player.a
 
 ## Online: the host started a race.
-func start_online(map: int, n_laps: int, roster: Array, diff: int) -> void:
+func start_online(map: int, n_laps: int, roster: Array, diff: int, spd := 1) -> void:
+	net_speed = clampi(spd, 0, 2)
 	paused = false
 	hud.show_pause(false)
 	mode = "quick"
@@ -388,7 +406,7 @@ func _on_results() -> void:
 			gp_points[k.sp_idx] += pts
 			gp_last.append({"sp_idx": k.sp_idx, "place": i + 1, "pts": pts})
 	elif mode == "tt":
-		var key := "tt2_%d" % map_idx
+		var key := record_key(map_idx)
 		var best: float = settings.get_value("records", key, -1.0)
 		if best < 0.0 or player.finish_time < best:
 			settings.set_value("records", key, player.finish_time)
@@ -397,8 +415,12 @@ func _on_results() -> void:
 			settings.save("user://settings.cfg")
 			tt_record = true
 
+## Time trial records are kept per track and per speed class.
+func record_key(i: int) -> String:
+	return "tt2_%d" % i + ["_eco", "", "_pro"][speed_class]
+
 func record_for(i: int) -> float:
-	return settings.get_value("records", "tt2_%d" % i, -1.0)
+	return settings.get_value("records", record_key(i), -1.0)
 
 func msg(text: String, col := Color.WHITE, dur := 2.6) -> void:
 	msgs.append({"text": text, "col": col, "t": dur})

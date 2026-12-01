@@ -473,6 +473,10 @@ func _build_maps() -> void:
 	vb.add_child(grid)
 	map_note = _label("", 16, Color.WHITE, 5)
 	vb.add_child(map_note)
+	_seg(vb, "Speed:", race.SPEED_NAME, race.speed_class, func(i):
+		race.speed_class = i
+		race.save_settings()
+		_refresh_maps())
 	var hb := _hbox(12)
 	var back := _button("Back", Color("6c5ce7"), 22)
 	back.pressed.connect(go_back)
@@ -489,7 +493,7 @@ func _refresh_maps() -> void:
 	var gp: bool = race.mode == "gp"
 	map_title.text = "The Critter Cup" if gp else ("Time Trial: choose a track" if race.mode == "tt" else "Choose a track")
 	map_start.text = "Start Grand Prix" if gp else "Start Race"
-	map_note.text = "Four races, one after another. 10, 8, 6, 4, 2, 1 points per race." if gp else "%d laps · %s AI" % [race.laps, race.DIFF_NAME[race.difficulty]] if race.mode != "tt" else "%d laps · no items" % race.laps
+	map_note.text = "Four races, one after another. 10, 8, 6, 4, 2, 1 points per race." if gp else "%d laps · %s AI" % [race.laps, race.DIFF_NAME[race.difficulty]] if race.mode != "tt" else "%d laps · no items · records kept per speed" % race.laps
 	for i in map_cards.size():
 		var th: Dictionary = Tracks.THEMES[i]
 		var sel: bool = (not gp) and i == race.map_idx
@@ -509,6 +513,7 @@ func _build_settings() -> void:
 	var st: ConfigFile = race.settings
 	_seg(vb, "Gore:", ["Off", "On", "Extra"], race.gore_level, func(i): race.gore_level = i; race.gore.level = i; race.save_settings())
 	_seg(vb, "Difficulty:", ["Easy", "Normal", "Hard"], race.difficulty, func(i): race.difficulty = i; race.save_settings())
+	_seg(vb, "Speed:", race.SPEED_NAME, race.speed_class, func(i): race.speed_class = i; race.save_settings())
 	_seg(vb, "Laps:", ["1", "2", "3", "4", "5"], race.laps - 1, func(i): race.laps = i + 1; race.save_settings())
 	var vols := [0.0, 0.35, 0.7, 1.0]
 	var vcur := 3
@@ -1148,11 +1153,14 @@ func _build_lobby() -> void:
 	lm.pressed.connect(func(): _lobby_track(0, -1))
 	var lp := _button("+ lap", Color("6c5ce7"), 18)
 	lp.pressed.connect(func(): _lobby_track(0, 1))
+	var spb := _button("Speed", Color("f5a623"), 18)
+	spb.pressed.connect(func(): _lobby_track(0, 0, 1))
 	th.add_child(prev)
 	th.add_child(lobby_track)
 	th.add_child(nx)
 	th.add_child(lm)
 	th.add_child(lp)
+	th.add_child(spb)
 	hv.add_child(th)
 	lobby_host_box = hv
 	vb.add_child(hv)
@@ -1173,14 +1181,14 @@ func _build_lobby() -> void:
 	race.net.lobby_changed.connect(_refresh_lobby)
 	race.net.status_changed.connect(func(_t): _refresh_lobby())
 
-func _lobby_track(dm: int, dl: int) -> void:
+func _lobby_track(dm: int, dl: int, ds := 0) -> void:
 	var n: Net = race.net
 	if not n.is_host:
 		return
 	Sfx.play("get", 0.4)
 	var m := (n.lobby_map + dm + Tracks.THEMES.size()) % Tracks.THEMES.size()
 	var l := clampi(n.lobby_laps + dl, 1, 5)
-	n.set_track(m, l)
+	n.set_track(m, l, (n.lobby_speed + ds) % 3)
 
 func _refresh_lobby() -> void:
 	if lobby_code == null:
@@ -1211,7 +1219,7 @@ func _refresh_lobby() -> void:
 		lines.append("+ %d AI critter%s" % [free, "" if free == 1 else "s"])
 	lobby_list.text = "\n".join(lines) if lines.size() > 0 else "…"
 	var th: Dictionary = Tracks.THEMES[n.lobby_map]
-	lobby_track.text = "%s · %d lap%s" % [th.name, n.lobby_laps, "" if n.lobby_laps == 1 else "s"]
+	lobby_track.text = "%s · %d lap%s · %s" % [th.name, n.lobby_laps, "" if n.lobby_laps == 1 else "s", race.SPEED_NAME[n.lobby_speed]]
 	lobby_host_box.visible = connected
 	for c in lobby_host_box.get_child(0).get_children():
 		if c is Button:

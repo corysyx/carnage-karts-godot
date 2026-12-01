@@ -27,6 +27,9 @@ It uses the **Compatibility** renderer so the same project runs on desktop, phon
 
 **Settings** (saved): gore, AI difficulty, laps (1 to 5), sound volume, CRT filter, anti-aliasing, shadows.
 
+### Speed classes
+Pick **Eco**, **Normal** or **Pro Sport** on the track screen (or in Settings), like 50cc / 100cc / 150cc. Eco is 20% slower, Pro Sport 22% faster with slightly sharper steering. Every kart, AI included, uses the same class; online the host picks it in the lobby (**Speed** button). Time trial records are kept per class.
+
 ## Online multiplayer
 
 **Play Online** on the title screen lets friends race each other in the browser.

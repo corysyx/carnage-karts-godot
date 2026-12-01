@@ -33,6 +33,7 @@ var players := {}
 var names := {}                # net id -> typed name (kept for the whole session)
 var lobby_map := 0
 var lobby_laps := 3
+var lobby_speed := 1
 
 var brokers: Array = MqttPeer.BROKERS
 var use_enet := false          # native test transport
@@ -140,6 +141,7 @@ func host() -> void:
 	names = {1: my_typed_name()}
 	lobby_map = race.map_idx
 	lobby_laps = race.laps
+	lobby_speed = race.speed_class
 	if use_enet:
 		var e := ENetMultiplayerPeer.new()
 		var port := 24680
@@ -293,21 +295,24 @@ func pick(sp: int) -> void:
 	elif my_id != 0:
 		c_pick.rpc_id(1, sp)
 
-func set_track(map: int, laps: int) -> void:
+func set_track(map: int, laps: int, spd := -1) -> void:
 	if is_host:
 		lobby_map = map
 		lobby_laps = laps
+		if spd >= 0:
+			lobby_speed = spd
 		_broadcast_lobby()
 
 func _broadcast_lobby() -> void:
 	var arr := []
 	for id in players:
 		arr.append([id, players[id].sp, names.get(id, "")])
-	h_lobby.rpc(arr, lobby_map, lobby_laps)
-	h_lobby(arr, lobby_map, lobby_laps)
+	h_lobby.rpc(arr, lobby_map, lobby_laps, lobby_speed)
+	h_lobby(arr, lobby_map, lobby_laps, lobby_speed)
 
 @rpc("authority", "reliable")
-func h_lobby(arr: Array, map: int, laps: int) -> void:
+func h_lobby(arr: Array, map: int, laps: int, spd: int) -> void:
+	lobby_speed = spd
 	players.clear()
 	for e in arr:
 		players[int(e[0])] = {"sp": int(e[1])}
@@ -348,11 +353,11 @@ func start() -> void:
 		if roster[slot][1] == 0:
 			roster[slot] = [others[oi % others.size()], 0]
 			oi += 1
-	h_start.rpc(lobby_map, lobby_laps, roster, race.difficulty)
-	h_start(lobby_map, lobby_laps, roster, race.difficulty)
+	h_start.rpc(lobby_map, lobby_laps, roster, race.difficulty, lobby_speed)
+	h_start(lobby_map, lobby_laps, roster, race.difficulty, lobby_speed)
 
 @rpc("authority", "reliable")
-func h_start(map: int, laps: int, roster: Array, diff: int) -> void:
+func h_start(map: int, laps: int, roster: Array, diff: int, spd: int) -> void:
 	in_race = true
 	if relay:
 		relay.refusing = true
@@ -361,7 +366,7 @@ func h_start(map: int, laps: int, roster: Array, diff: int) -> void:
 		print("[net %d] start map=%d laps=%d roster=%s" % [my_id, map, laps, roster])
 	latest.clear()
 	send_t = 0.0
-	race.start_online(map, laps, roster, diff)
+	race.start_online(map, laps, roster, diff, spd)
 
 func back_to_lobby() -> void:
 	if is_host:

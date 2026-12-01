@@ -196,7 +196,8 @@ func step(dt: float, inp: Dictionary) -> void:
 	if on_ground:
 		var fwd := Vector2(cos(a), sin(a))
 		slope = clampf((ground_at(pos + fwd * 1.2) - ground_at(pos - fwd * 1.2)) / 2.4, -0.6, 0.6)
-	var max_s := SPD * skill_mul * float(sp.spd)
+	var smul: float = race.speed_mul()
+	var max_s := SPD * skill_mul * float(sp.spd) * smul
 	# downhill lets you run faster than normal top speed, uphill holds you back
 	max_s *= clampf(1.0 - slope * 0.6, 0.75, 1.3)
 	if surf == 0:
@@ -209,7 +210,7 @@ func step(dt: float, inp: Dictionary) -> void:
 			thr = 1.0
 	if thr > 0.0:
 		if speed < max_s:
-			speed += minf(max_s - speed, (32.5 if boost > 0.0 else 13.0 * float(sp.acc)) * dt)
+			speed += minf(max_s - speed, (32.5 if boost > 0.0 else 13.0 * float(sp.acc)) * smul * dt)
 		else:
 			speed -= minf(speed - max_s, 18.75 * dt)
 	elif thr < 0.0:
@@ -219,7 +220,9 @@ func step(dt: float, inp: Dictionary) -> void:
 		speed -= speed * 0.45 * dt      # rolling resistance (coasting rolls downhill)
 	# gravity along the slope
 	speed -= 9.8 * slope * 0.9 * dt
-	var turn := 2.3 * float(sp.hdl) * clampf(speed / 6.25, -1.0, 1.0) * (1.0 if on_ground else 0.4)
+	# faster classes steer a touch sharper so corners stay makeable
+	var hmul := 1.0 + (smul - 1.0) * 0.55
+	var turn := 2.3 * float(sp.hdl) * hmul * clampf(speed / 6.25, -1.0, 1.0) * (1.0 if on_ground else 0.4)
 	_drift(dt, inp, thr, st, surf)
 	if drift_dir != 0:
 		# Locked into the drift: the stick only tightens (into the turn) or
@@ -229,7 +232,7 @@ func step(dt: float, inp: Dictionary) -> void:
 		var e := drift_in * drift_in * (3.0 - 2.0 * drift_in)
 		var into := st * float(drift_dir)
 		var tight := lerpf(0.35, 1.1, (into + 1.0) * 0.5)
-		var drift_rate := float(drift_dir) * 2.3 * float(sp.hdl) * tight
+		var drift_rate := float(drift_dir) * 2.3 * float(sp.hdl) * hmul * tight
 		a += lerpf(st * turn, drift_rate, e) * dt
 		# the back end swings out: a little sideways slide to the outside
 		var outside := Vector2(sin(a), -cos(a)) * float(drift_dir)
