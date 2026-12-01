@@ -6,7 +6,7 @@ extends RefCounted
 const THEMES := [
 	{
 		"name": "Meadow Loop", "blurb": "Rolling hills, picket fences and a big blue lake.",
-		"seed": 20261112, "h_off": 0.40, "h_scale": 64.0, "radius": [36.0, 20.0],
+		"seed": 20261112, "h_off": 0.40, "h_scale": 64.0, "radius": [36.0, 20.0], "size": 108.0, "wobble": 0.34, "cps": 14, "lake": true,
 		"grass_a": "6cc65c", "grass_b": "a3dc6c", "sand": "f3dc9c", "rock": "9c88ae", "snow": "f6f4ff",
 		"water": "62b4f0", "verge": "8fd770", "far": "86cf6c", "asphalt": "5f5a70",
 		"hills": ["b49bd6", "8fcf88"], "fence": "e6b47a", "post": "8a5634",
@@ -16,7 +16,7 @@ const THEMES := [
 	},
 	{
 		"name": "Candy Canyon", "blurb": "Sugar-pink cliffs and lollipop forests. Sticky.",
-		"seed": 777123, "h_off": 0.36, "h_scale": 82.0, "radius": [38.0, 18.0],
+		"seed": 777123, "h_off": 0.36, "h_scale": 82.0, "radius": [38.0, 18.0], "size": 112.0, "wobble": 0.42, "cps": 16,
 		"grass_a": "ffb3d6", "grass_b": "ffd3ea", "sand": "fff0c8", "rock": "c590e8", "snow": "ffffff",
 		"water": "8fe8ff", "verge": "ffc6e2", "far": "ffc0de", "asphalt": "6a5478",
 		"hills": ["d6a0f0", "ff9fcf"], "fence": "fff0f6", "post": "ff6fa8",
@@ -26,7 +26,7 @@ const THEMES := [
 	},
 	{
 		"name": "Frosty Peaks", "blurb": "Snowy switchbacks between pine forests. Brrr.",
-		"seed": 424242, "h_off": 0.37, "h_scale": 74.0, "radius": [35.0, 21.0],
+		"seed": 424242, "h_off": 0.37, "h_scale": 74.0, "radius": [35.0, 21.0], "size": 110.0, "wobble": 0.40, "cps": 15,
 		"grass_a": "eaf2ff", "grass_b": "d6e6ff", "sand": "cfdcef", "rock": "8f9fc8", "snow": "ffffff",
 		"water": "7ccaff", "verge": "e4eeff", "far": "dfe9fb", "asphalt": "545a72",
 		"hills": ["c6d4f5", "eef4ff"], "fence": "c99a6a", "post": "6e4630",

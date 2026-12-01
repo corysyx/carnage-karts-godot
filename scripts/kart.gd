@@ -49,6 +49,8 @@ var invuln := 0.0
 var shield := 0.0
 var boost := 0.0
 var last_pad := -1
+var tilt_n := Vector3.UP     # smoothed ground normal the kart leans to
+var pitch_v := 0.0           # nose pitch while airborne
 var items: Array = [null, null]
 var sel := 0
 var pending := ""
@@ -264,6 +266,13 @@ func step(dt: float, inp: Dictionary) -> void:
 		nr = nn
 	var gg := world.ground(pos, nr)
 	var gh := gg.x
+	if on_ground and absf(speed) > 0.5:
+		# uphill slows you, downhill speeds you up
+		var fwd := Vector2(cos(a), sin(a))
+		var h_f := ground_at(pos + fwd * 1.2)
+		var h_b := ground_at(pos - fwd * 1.2)
+		var slope := clampf((h_f - h_b) / 2.4, -0.5, 0.5)
+		speed -= 9.8 * slope * 0.75 * dt * signf(speed)
 	if on_ground:
 		if gh < z - 0.3:
 			on_ground = false
@@ -505,6 +514,34 @@ func knock_out() -> void:
 	ghost.visible = true
 	ghost.global_position = ko_pos
 
+## Ground height at a point near this kart (road, kerb or terrain).
+func ground_at(p: Vector2) -> float:
+	return world.ground(p, world.nearest_local(p, seg, 6)).x
+
+## Lean the kart to the ground under its four wheels: pitch on hills, roll
+## over kerbs, verges and banks; level out gently while airborne.
+func _update_tilt(dt: float) -> void:
+	var target := Vector3.UP
+	if on_ground and ko <= 0.0:
+		var fwd := Vector2(cos(a), sin(a))
+		var side := Vector2(-sin(a), cos(a))
+		var hf := ground_at(pos + fwd * 0.95)
+		var hb := ground_at(pos - fwd * 0.95)
+		var hl := ground_at(pos + side * 0.7)
+		var hr := ground_at(pos - side * 0.7)
+		var along := Vector3(fwd.x * 1.9, hf - hb, fwd.y * 1.9)
+		var across := Vector3(side.x * 1.4, hl - hr, side.y * 1.4)
+		target = across.cross(along).normalized()
+		if target.y < 0.0:
+			target = -target
+		pitch_v = 0.0
+	else:
+		# nose follows the jump: up on take-off, down as it falls
+		var fwd3 := Vector3(cos(a), 0, sin(a))
+		pitch_v = lerpf(pitch_v, clampf(vz * 0.025, -0.35, 0.3), minf(1.0, 6.0 * dt))
+		target = (Vector3.UP - fwd3 * pitch_v).normalized()
+	tilt_n = tilt_n.slerp(target, minf(1.0, (14.0 if on_ground else 5.0) * dt)).normalized()
+
 func sync_visual(dt: float) -> void:
 	anim_t += dt
 	if ko > 0.0:
@@ -517,7 +554,10 @@ func sync_visual(dt: float) -> void:
 	visible = not (invuln > 0.0 and int(anim_t * 16.0) % 2 == 1)
 	global_position = Vector3(pos.x, z, pos.y)
 	var va := a + spin_a + drift_vis
-	rotation = Vector3(0, atan2(-cos(va), -sin(va)), 0)
+	_update_tilt(dt)
+	var yaw := Basis(Vector3.UP, atan2(-cos(va), -sin(va)))
+	var lean := Basis(Quaternion(Vector3.UP, tilt_n)) if tilt_n.dot(Vector3.UP) < 0.99999 else Basis.IDENTITY
+	global_basis = lean * yaw
 	var bob := sin(anim_t * 30.0 + idx) * 0.025 if (on_ground and absf(speed) > 1.0) else 0.0
 	body.position.y = bob
 	body.rotation.z = steer_vis * 0.08 * signf(speed + 0.01)

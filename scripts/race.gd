@@ -388,7 +388,7 @@ func _on_results() -> void:
 			gp_points[k.sp_idx] += pts
 			gp_last.append({"sp_idx": k.sp_idx, "place": i + 1, "pts": pts})
 	elif mode == "tt":
-		var key := "tt_%d" % map_idx
+		var key := "tt2_%d" % map_idx
 		var best: float = settings.get_value("records", key, -1.0)
 		if best < 0.0 or player.finish_time < best:
 			settings.set_value("records", key, player.finish_time)
@@ -398,7 +398,7 @@ func _on_results() -> void:
 			tt_record = true
 
 func record_for(i: int) -> float:
-	return settings.get_value("records", "tt_%d" % i, -1.0)
+	return settings.get_value("records", "tt2_%d" % i, -1.0)
 
 func msg(text: String, col := Color.WHITE, dur := 2.6) -> void:
 	msgs.append({"text": text, "col": col, "t": dur})

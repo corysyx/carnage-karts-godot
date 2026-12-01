@@ -90,8 +90,7 @@ func _px(v: Vector2) -> Vector2:
 func build(th: Dictionary) -> void:
 	_setup_noise(th)
 	_gen_track()
-	if not lay.is_empty():
-		_build_field()
+	_build_field()
 	_gen_open_sides()
 	_build_hgrid()
 	_place_trees()
@@ -102,7 +101,8 @@ func build(th: Dictionary) -> void:
 	_build_trees()
 	_build_pads()
 	_build_scenery()
-	for f: float in [0.16, 0.4, 0.62, 0.84]:
+	var fracs: Array = [0.16, 0.4, 0.62, 0.84] if N * SPACING < 600.0 else [0.12, 0.27, 0.43, 0.58, 0.73, 0.88]
+	for f: float in fracs:
 		var k := int(f * N)
 		var nrm := Vector2(-T[k].y, T[k].x)
 		for off: float in [-3.4, -1.1, 1.1, 3.4]:
@@ -110,8 +110,12 @@ func build(th: Dictionary) -> void:
 			box_spots.append(Vector3(q.x, TH[k], q.y))
 
 func base_h(x: float, z: float) -> float:
-	if not lay.is_empty():
+	if not f_road.is_empty():
 		return _lay_h(x, z)
+	return _noise_h(x, z)
+
+## Raw rolling-hills noise (used for the road's own ups and downs).
+func _noise_h(x: float, z: float) -> float:
 	var v := noise.get_noise_2d(x, z) * 0.5 + 0.5
 	return (v - float(theme.h_off)) * float(theme.h_scale)
 
@@ -136,46 +140,148 @@ func _gen_track() -> void:
 	if not lay.is_empty():
 		_gen_track_layout()
 		return
-	var cps: Array[Vector2] = []
-	for i in 12:
-		var a := float(i) / 12.0 * TAU
-		var r: float = theme.radius[0] + rng.randf() * theme.radius[1]
-		cps.append(Vector2(cos(a), sin(a)) * r)
+	# Random circuit: a wobbly loop of control points, smoothed, then checked
+	# so no corner is too tight for the road and no two parts of the track
+	# run into each other. Same seed -> same track every time.
+	var n_cp: int = theme.get("cps", 14)
+	var size: float = theme.get("size", 108.0)
+	var wob: float = theme.get("wobble", 0.35)
+	var good := PackedVector2Array()
+	var best_score := -INF
+	for attempt in 60:
+		var sx := rng.randf_range(0.8, 1.2)
+		var sz := 2.0 - sx
+		var cps: Array[Vector2] = []
+		for i in n_cp:
+			var ang := (float(i) + rng.randf_range(-0.3, 0.3)) / n_cp * TAU
+			var r := size * rng.randf_range(1.0 - wob, 1.0 + wob * 0.5)
+			if rng.randf() < 0.18:
+				r *= 0.6          # occasional dent makes a proper hairpin
+			cps.append(Vector2(cos(ang) * r * sx, sin(ang) * r * sz))
+		var pts := _spline_loop(cps)
+		pts = _smooth_loop(pts, 8, 3)
+		var rmin := _min_radius(pts)
+		var gap := _min_gap(pts)
+		var length := pts.size() * SPACING
+		var score := minf(rmin - 12.0, (gap - 20.0) * 0.5) - absf(length - 780.0) * 0.01
+		if score > best_score:
+			best_score = score
+			good = pts
+		if rmin >= 12.0 and gap >= 20.0 and length > 650.0 and length < 950.0:
+			break
+	# start/finish goes in the middle of the straightest stretch
+	var n := good.size()
+	var bend := PackedFloat32Array()
+	bend.resize(n)
+	for k in n:
+		var t0 := (good[(k + 1) % n] - good[k]).normalized()
+		var t1 := (good[(k + 2) % n] - good[(k + 1) % n]).normalized()
+		bend[k] = absf(t0.angle_to(t1))
+	var best_k := 0
+	var best_b := INF
+	for k in range(0, n, 4):
+		var sum := 0.0
+		for o in range(-50, 51, 2):
+			sum += bend[(k + o + n) % n]
+		if sum < best_b:
+			best_b = sum
+			best_k = k
+	N = n
+	P.resize(N); T.resize(N); TH.resize(N)
+	for k in N:
+		P[k] = good[(k + best_k) % n]
+	for k in N:
+		T[k] = (P[(k + 1) % N] - P[(k - 1 + N) % N]).normalized()
+	var bx := 0.0
+	var bz := 0.0
+	for k in N:
+		bx = maxf(bx, absf(P[k].x))
+		bz = maxf(bz, absf(P[k].y))
+	ext_x = ceilf(bx + 70.0)
+	ext_z = ceilf(bz + 70.0)
+	grid = 2.0
+	var th := PackedFloat32Array()
+	th.resize(N)
+	for k in N:
+		th[k] = _noise_h(P[k].x, P[k].y)
+	th = _smooth(th, 22, 5)
+	for k in N:
+		th[k] = maxf(th[k] * 0.85, WATER + 1.0)
+	th = _smooth(th, 10, 3)
+	var top := 0.0
+	for k in N:
+		TH[k] = maxf(th[k], WATER + 0.9)
+		top = maxf(top, TH[k])
+	rock_h = top + 9.0
+	snow_h = top + 22.0
+	_finish_track()
+
+## Closed Catmull-Rom loop through cps, resampled every SPACING metres.
+func _spline_loop(cps: Array[Vector2]) -> PackedVector2Array:
+	var n := cps.size()
 	var dense: Array[Vector2] = []
-	for i in 12:
-		var p0 := cps[(i + 11) % 12]
+	for i in n:
+		var p0 := cps[(i + n - 1) % n]
 		var p1 := cps[i]
-		var p2 := cps[(i + 1) % 12]
-		var p3 := cps[(i + 2) % 12]
-		for s in 80:
-			var t := s / 80.0
+		var p2 := cps[(i + 1) % n]
+		var p3 := cps[(i + 2) % n]
+		for st in 60:
+			var t := st / 60.0
 			dense.append(Vector2(_cr(p0.x, p1.x, p2.x, p3.x, t), _cr(p0.y, p1.y, p2.y, p3.y, t)))
 	var cum := PackedFloat32Array([0.0])
 	for i in range(1, dense.size() + 1):
 		cum.append(cum[i - 1] + dense[i - 1].distance_to(dense[i % dense.size()]))
 	var total := cum[cum.size() - 1]
-	N = int(total / SPACING)
-	P.resize(N); T.resize(N); TH.resize(N)
+	var m := int(total / SPACING)
+	var out := PackedVector2Array()
+	out.resize(m)
 	var j := 0
-	for k in N:
-		var tg := k * total / N
+	for k in m:
+		var tg := k * total / m
 		while cum[j + 1] < tg:
 			j += 1
 		var t := (tg - cum[j]) / maxf(0.0001, cum[j + 1] - cum[j])
-		P[k] = dense[j].lerp(dense[(j + 1) % dense.size()], t)
-	for k in N:
-		T[k] = (P[(k + 1) % N] - P[(k - 1 + N) % N]).normalized()
-	var th := PackedFloat32Array()
-	th.resize(N)
-	for k in N:
-		th[k] = base_h(P[k].x, P[k].y)
-	th = _smooth(th, 22, 5)
-	for k in N:
-		th[k] = maxf(th[k] * 0.85, WATER + 1.0)
-	th = _smooth(th, 10, 3)
-	for k in N:
-		TH[k] = maxf(th[k], WATER + 0.9)
-	_finish_track()
+		out[k] = dense[j].lerp(dense[(j + 1) % dense.size()], t)
+	return out
+
+func _smooth_loop(pts: PackedVector2Array, w: int, passes: int) -> PackedVector2Array:
+	var n := pts.size()
+	for _p in passes:
+		var o := PackedVector2Array()
+		o.resize(n)
+		for k in n:
+			var acc := Vector2.ZERO
+			for q in range(-w, w + 1):
+				acc += pts[(k + q + n) % n]
+			o[k] = acc / float(2 * w + 1)
+		pts = o
+	return pts
+
+## Tightest corner radius (metres), measured over 4 m chords.
+func _min_radius(pts: PackedVector2Array) -> float:
+	var n := pts.size()
+	var rmin := INF
+	for k in range(0, n, 2):
+		var a := pts[k]
+		var b := pts[(k + 8) % n]
+		var c := pts[(k + 16) % n]
+		var area := absf((b - a).cross(c - a)) * 0.5
+		if area < 0.0001:
+			continue
+		var r := a.distance_to(b) * b.distance_to(c) * c.distance_to(a) / (4.0 * area)
+		rmin = minf(rmin, r)
+	return rmin
+
+## Closest distance between two parts of the track that aren't neighbours.
+func _min_gap(pts: PackedVector2Array) -> float:
+	var n := pts.size()
+	var best := INF
+	for i in range(0, n, 6):
+		for j in range(i + 90, n, 3):
+			if n - (j - i) < 90:
+				break
+			best = minf(best, pts[i].distance_to(pts[j]))
+	return best
 
 func _finish_track() -> void:
 	var mx := 0.0
@@ -311,7 +417,21 @@ func _build_field() -> void:
 				f_out[id] = e
 			else:
 				f_out[id] = 0.0
-
+	# random circuits with a lake: put it in the most open spot inside the loop
+	if lay.is_empty() and theme.get("lake", false):
+		var poly := PackedVector2Array()
+		for k in range(0, N, 4):
+			poly.append(P[k])
+		var best := 0.0
+		for iz in fnz:
+			for ix in fnx:
+				var q := Vector2(-ext_x + ix * FCELL, -ext_z + iz * FCELL)
+				var dd := f_dist[iz * fnx + ix]
+				if dd > best and Geometry2D.is_point_in_polygon(q, poly):
+					best = dd
+					lake_c = q
+		var r := minf(best * 0.62, 48.0)
+		lake_r = Vector2(r, r * 0.8)
 func _field(arr: PackedFloat32Array, x: float, z: float) -> float:
 	var fx := (x + ext_x) / FCELL
 	var fz := (z + ext_z) / FCELL
@@ -332,6 +452,15 @@ func _lay_h(x: float, z: float) -> float:
 	var d := _field(f_dist, x, z)
 	var out := _field(f_out, x, z)
 	var n := noise.get_noise_2d(x, z) * 0.5 + 0.5
+	if lay.is_empty():
+		# Random circuits: gentle hills and the odd pond near the road,
+		# mountains rising once you're well away from it.
+		var hr := road - 0.3 + (n - 0.42) * 9.0 * smoothstep(10.0, 40.0, d)
+		hr += smoothstep(55.0, 115.0, d) * (20.0 + 22.0 * n)
+		if lake_r.x > 2.0:
+			var bowl2 := 1.0 - smoothstep(0.7, 1.5, lake_e(x, z))
+			hr = lerpf(hr, WATER - 2.6, bowl2)
+		return hr
 	var h := road - 0.3 + (n - 0.3) * 7.0 * smoothstep(9.0, 45.0, d)
 	# mountains rising past the edge of the forest
 	h += smoothstep(0.0, 75.0, out) * (26.0 + 26.0 * n)
@@ -828,7 +957,7 @@ func _place_trees() -> void:
 	var sun_off := Vector2(ld.x, ld.z).normalized()
 	var placed := 0
 	var tries := 0
-	var want := 520
+	var want := int(clampf(520.0 * (ext_x * ext_z) / (84.0 * 84.0), 520.0, 1000.0))
 	var lo := Vector2(-ext_x + 3.0, -ext_z + 3.0)
 	var hi := -lo
 	if not lay.is_empty():
