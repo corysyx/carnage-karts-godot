@@ -15,10 +15,10 @@ const THEMES := [
 		"sky_top": "5fb0ff", "sky_horizon": "ffe0f3", "fog": "ffe0f3", "ambient": "c9c0ff", "sun": "fff6e8",
 	},
 	{
-		"name": "Candy Canyon", "wall": "candy", "blurb": "Sugar-pink cliffs and lollipop forests. Sticky.",
+		"name": "Candy Canyon", "wall": "candy", "road": "candy", "blurb": "Sugar-pink cliffs and lollipop forests. Sticky.",
 		"seed": 777123, "h_off": 0.36, "h_scale": 82.0, "radius": [38.0, 18.0], "size": 112.0, "wobble": 0.42, "cps": 16,
 		"grass_a": "ffb3d6", "grass_b": "ffd3ea", "sand": "fff0c8", "rock": "c590e8", "snow": "ffffff",
-		"water": "8fe8ff", "verge": "ffc6e2", "far": "ffc0de", "asphalt": "6a5478",
+		"water": "8fe8ff", "verge": "ffc6e2", "far": "ffc0de", "asphalt": "6e3b2c",
 		"hills": ["d6a0f0", "ff9fcf"], "fence": "fff0f6", "post": "ff6fa8",
 		"trees": {"pine": 0.05, "round": 0.2, "candy": 0.6, "bush": 0.15},
 		"pine_col": "7be0b0", "round_col": "ffd36e", "candy_col": "ff6fb0", "bush_col": "a0e8ff", "trunk": "fff4fa",

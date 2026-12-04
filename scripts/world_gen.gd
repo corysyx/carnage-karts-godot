@@ -965,6 +965,10 @@ func _build_road() -> void:
 	var ink := Color("2a1830")
 	var yellow := Color("ffd640")
 	var dark := Color("2e2638")
+	# Candy Canyon: a chocolate road with icing lines, candy-stick kerbs and sprinkles
+	var candy: bool = theme.get("road", "") == "candy"
+	var line_col := Color("fff8f0") if candy else yellow
+	var kerb_cols := [Color("ff7fbf"), Color("fff8fc"), Color("8ff0c8"), Color("fff8fc")] if candy else [white, red]
 	for i in N:
 		var j := (i + 1) % N
 		var na := Vector2(-T[i].y, T[i].x)
@@ -975,7 +979,7 @@ func _build_road() -> void:
 			# One continuous cross-section from the centre line outwards: the kerb
 			# is a low ramp rising out of the road, its dark edges are its slopes,
 			# so there are no floating strips or gaps to see through.
-			var kc: Color = red if (i >> 2) & 1 else white
+			var kc: Color = kerb_cols[(i >> 2) % kerb_cols.size()]
 			var prof := [
 				[0.0, 0.0, asphalt if (i >> 3) & 1 else asphalt2],
 				[HALF - KERB - 0.04, 0.0, ink],
@@ -1027,12 +1031,42 @@ func _build_road() -> void:
 			var c2 := P[j] + nb * 0.12
 			var d2 := P[j] + nb * -0.12
 			_quad_up(st, Vector3(a2.x, road_y(i, -0.12) + 0.02, a2.y), Vector3(b2.x, road_y(i, 0.12) + 0.02, b2.y),
-				Vector3(c2.x, road_y(j, 0.12) + 0.02, c2.y), Vector3(d2.x, road_y(j, -0.12) + 0.02, d2.y), yellow)
+				Vector3(c2.x, road_y(j, 0.12) + 0.02, c2.y), Vector3(d2.x, road_y(j, -0.12) + 0.02, d2.y), line_col)
 	var mi := MeshInstance3D.new()
 	mi.mesh = st.commit()
 	mi.material_override = toon(Color.WHITE)
 	mi.name = "Road"
 	add_child(mi)
+	if candy:
+		_build_sprinkles()
+
+## Rainbow sprinkles scattered over the chocolate road (flat, so they cost very little).
+func _build_sprinkles() -> void:
+	var r2 := RandomNumberGenerator.new()
+	r2.seed = seed_v * 13 + 7
+	var cols := [Color("ff5fa8"), Color("ffe24a"), Color("6fe0ff"), Color("8ef07a"), Color("ffffff"), Color("c08bff")]
+	var sets: Array = []
+	for c in cols:
+		sets.append([] as Array[Transform3D])
+	for i in range(0, N, 2):
+		if i >= N - 6 or i < 6:
+			continue                          # keep the chequered line clean
+		var nrm := Vector2(-T[i].y, T[i].x)
+		var w := HALF - KERB - 0.35 + xw[i]
+		for _n in 6:
+			var lat := r2.randf_range(-w, w)
+			if absf(lat) < 0.3:
+				continue                      # not on the icing line
+			var along := r2.randf_range(-0.5, 0.5)
+			var q := P[i] + nrm * lat + T[i] * along
+			var yaw := Basis(Vector3.UP, r2.randf() * TAU)
+			sets[r2.randi() % cols.size()].append(Transform3D(yaw * Basis.from_scale(Vector3(0.09, 1, 0.34)), Vector3(q.x, road_y(i, lat) + 0.035, q.y)))
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(1, 1)
+	for k in cols.size():
+		var mat := toon(cols[k])
+		mat.set_shader_parameter("shadow_band", 1.0)
+		_multimesh(pm, sets[k], mat, "Sprinkles%d" % k)
 
 # ------------------------------------------------------------------ fences
 func _multimesh(mesh: Mesh, xforms: Array[Transform3D], mat: Material, nm: String) -> MultiMeshInstance3D:
