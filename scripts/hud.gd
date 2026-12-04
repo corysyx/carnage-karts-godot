@@ -113,9 +113,12 @@ func _overlay() -> Control:
 
 func _seg(vb: VBoxContainer, title: String, opts: Array, cur: int, cb: Callable) -> void:
 	var hb := HBoxContainer.new()
-	hb.alignment = BoxContainer.ALIGNMENT_CENTER
+	hb.alignment = BoxContainer.ALIGNMENT_BEGIN
 	hb.add_theme_constant_override("separation", 6)
-	hb.add_child(_label(title, 20, Color.WHITE, 6))
+	var tl := _label(title, 20, Color.WHITE, 6)
+	tl.custom_minimum_size = Vector2(150, 0)
+	tl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	hb.add_child(tl)
 	var group: Array[Button] = []
 	for i in opts.size():
 		var b := _button(opts[i], Color("ff4f6e") if i == cur else Color(1, 1, 1, 0.14), 18)
@@ -269,6 +272,8 @@ func show_screen(n: String, remember := true) -> void:
 		_refresh_char()
 	if n == "lobby":
 		_refresh_lobby()
+	if n == "mode" and mode_note:
+		mode_note.text = race_summary()
 	if n == "online" and name_edit:
 		# the pad types into the name box until a name is set, then the code box
 		var t: LineEdit = name_edit if name_edit.text == "" else code_edit
@@ -277,6 +282,9 @@ func show_screen(n: String, remember := true) -> void:
 
 func go_back() -> void:
 	Sfx.play("get", 0.4)
+	if settings_from_pause:
+		_close_pause_settings()
+		return
 	if history.is_empty():
 		show_screen("title", false)
 	else:
@@ -286,6 +294,8 @@ func _build_menus() -> void:
 	for th in Tracks.THEMES:
 		previews.append(WorldGen.preview(th))
 	_build_title()
+	_build_help()
+	_build_race_setup()
 	_build_modes()
 	_build_character()
 	_build_maps()
@@ -315,27 +325,94 @@ func _build_title() -> void:
 	ver.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	o.add_child(ver)
 	vb.add_child(Control.new())
-	for item in [["Play", Color("ff4f8b"), func(): show_screen("mode")], ["Play Online", Color("f5a623"), func(): show_screen("online")], ["Settings", Color("6c5ce7"), func(): show_screen("settings")]]:
+	for item in [["Play", Color("ff4f8b"), func(): show_screen("race_setup")], ["Play Online", Color("f5a623"), func(): show_screen("online")], ["Settings", Color("6c5ce7"), func(): show_screen("settings")]]:
 		var b := _button(item[0], item[1], 32)
-		b.custom_minimum_size = Vector2(300, 66)
+		b.custom_minimum_size = Vector2(320, 64)
 		b.pressed.connect(item[2])
 		var cc := CenterContainer.new()
 		cc.add_child(b)
 		vb.add_child(cc)
-	var help := _label("", 14, Color(1, 1, 1, 0.85), 5)
-	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	help.custom_minimum_size = Vector2(700, 0)
+	var hp := _button("How to Play", Color(1, 1, 1, 0.16), 20)
+	hp.pressed.connect(func(): Sfx.play("get", 0.4); show_screen("help"))
+	var hc := CenterContainer.new()
+	hc.add_child(hp)
+	vb.add_child(hc)
+
+## Controls and tips, out of the way of the title screen.
+func _build_help() -> void:
+	var o := _overlay()
+	screens["help"] = o
+	var vb: VBoxContainer = o.get_meta("vb")
+	vb.add_child(_label("How to Play", 44, YELLOW, 14))
+	var pc := PanelContainer.new()
+	pc.add_theme_stylebox_override("panel", _style(Color(0, 0, 0, 0.4), 16, Color(1, 1, 1, 0.15)))
+	var g := GridContainer.new()
+	g.columns = 2
+	g.add_theme_constant_override("h_separation", 22)
+	g.add_theme_constant_override("v_separation", 5)
+	var rows: Array
 	if touch_mode:
-		help.text = "Karts drive themselves. Touch the left side to steer (push up/down to aim items). ITEM fires, hold LOOK to see behind you (items fire backwards), CAM changes the camera, tap the slots up top to swap, DRIFT hops: hold it and steer into the bend until the sparks turn blue, orange then pink, then let go to boost."
+		rows = [["Steer", "Touch and drag anywhere on the left"], ["Drive", "Automatic"], ["Item", "ITEM button (drag up/down first to aim)"],
+			["Drift", "Hold DRIFT and steer into the bend"], ["Boost", "Let go on blue / orange / pink sparks"], ["Look back", "Hold LOOK (items fire backwards)"],
+			["Start boost", "Tap the meter in the green at the countdown"], ["Swap item", "Tap the item slots at the top"], ["Camera", "CAM button"], ["Pause", "II button"]]
 	else:
-		help.text = "W / Up gas · S / Down brake · A D / Left Right steer · Shift hop/drift (steer into the bend for blue → orange → pink sparks, release to boost) · Space use item (hold Up/Down to aim) · Q swap item · V camera · B look back (items fire backwards) · R back to track · P pause · M mute"
-	vb.add_child(help)
+		rows = [["Drive / Brake", "W S  or  Up Down"], ["Steer", "A D  or  Left Right"], ["Drift", "Shift: hold and steer into the bend"],
+			["Boost", "Let go on blue / orange / pink sparks"], ["Item", "Space (hold Up/Down to aim)"], ["Swap item", "Q"],
+			["Look back", "B (items fire backwards)"], ["Camera", "V"], ["Start boost", "Hold gas just before GO"], ["Back to track", "R"], ["Pause / Mute", "P / M"]]
+	for r in rows:
+		var a := _label(r[0], 18, Color("ffd2a0"), 5)
+		a.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		g.add_child(a)
+		g.add_child(_label(r[1], 18, Color.WHITE, 5))
+	pc.add_child(g)
+	var pcc := CenterContainer.new()
+	pcc.add_child(pc)
+	vb.add_child(pcc)
+	_back_button(vb)
+
+## Race settings: chosen before the mode.
+var speed_desc: Label
+var mode_note: Label
+func _build_race_setup() -> void:
+	var o := _overlay()
+	screens["race_setup"] = o
+	var vb: VBoxContainer = o.get_meta("vb")
+	vb.add_child(_label("Race Settings", 44, YELLOW, 14))
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 14)
+	_seg(box, "Speed:", race.SPEED_NAME, race.speed_class, func(i):
+		race.speed_class = i
+		race.save_settings()
+		speed_desc.text = SPEED_DESC[i])
+	speed_desc = _label(SPEED_DESC[race.speed_class], 15, Color(1, 1, 1, 0.75), 4)
+	box.add_child(speed_desc)
+	_seg(box, "AI difficulty:", ["Easy", "Normal", "Hard"], race.difficulty, func(i): race.difficulty = i; race.save_settings())
+	_seg(box, "Laps:", ["1", "2", "3", "4", "5"], race.laps - 1, func(i): race.laps = i + 1; race.save_settings())
+	var bc := CenterContainer.new()
+	bc.add_child(box)
+	vb.add_child(bc)
+	var hb := _hbox(12)
+	var back := _button("Back", Color("6c5ce7"), 22)
+	back.pressed.connect(go_back)
+	var nxt := _button("Next", Color("ff4f8b"), 30)
+	nxt.custom_minimum_size = Vector2(220, 60)
+	nxt.pressed.connect(func(): Sfx.play("pick", 0.5); show_screen("mode"))
+	hb.add_child(back)
+	hb.add_child(nxt)
+	vb.add_child(hb)
+
+const SPEED_DESC := ["Eco: relaxed speed, easy to learn the tracks.", "Normal: 25% faster. The classic.", "Pro Sport: 50% faster. Hold on to your ears."]
+
+func race_summary() -> String:
+	return "%s speed · %s AI · %d lap%s" % [race.SPEED_NAME[race.speed_class], race.DIFF_NAME[race.difficulty], race.laps, "" if race.laps == 1 else "s"]
 
 func _build_modes() -> void:
 	var o := _overlay()
 	screens["mode"] = o
 	var vb: VBoxContainer = o.get_meta("vb")
 	vb.add_child(_label("Choose a mode", 46, YELLOW, 14))
+	mode_note = _label("", 17, Color("ffd2a0"), 5)
+	vb.add_child(mode_note)
 	var hb := _hbox(16)
 	var info := [
 		["quick", "Quick Race", "One race on any track\nagainst five critters.", Color("ff4f8b")],
@@ -344,8 +421,22 @@ func _build_modes() -> void:
 	]
 	for m in info:
 		var b := Button.new()
-		b.text = m[1] + "\n\n" + m[2]
+		b.text = ""
 		b.custom_minimum_size = Vector2(250, 190)
+		var inner := VBoxContainer.new()
+		inner.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		inner.alignment = BoxContainer.ALIGNMENT_CENTER
+		inner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		inner.add_theme_constant_override("separation", 10)
+
+		var tt := _label(m[1], 32, YELLOW, 9)
+		var dd := _label(m[2], 17, Color.WHITE, 5)
+		for l in [tt, dd]:
+			l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			inner.add_child(l)
+
+		b.add_child(inner)
 		b.add_theme_font_size_override("font_size", 21)
 		b.add_theme_color_override("font_color", Color.WHITE)
 		b.add_theme_color_override("font_outline_color", INKC)
@@ -524,10 +615,6 @@ func _build_maps() -> void:
 	vb.add_child(grid)
 	map_note = _label("", 16, Color.WHITE, 5)
 	vb.add_child(map_note)
-	_seg(vb, "Speed:", race.SPEED_NAME, race.speed_class, func(i):
-		race.speed_class = i
-		race.save_settings()
-		_refresh_maps())
 	var hb := _hbox(12)
 	var back := _button("Back", Color("6c5ce7"), 22)
 	back.pressed.connect(go_back)
@@ -544,7 +631,7 @@ func _refresh_maps() -> void:
 	var gp: bool = race.mode == "gp"
 	map_title.text = "The Critter Cup" if gp else ("Time Trial: choose a track" if race.mode == "tt" else "Choose a track")
 	map_start.text = "Start Grand Prix" if gp else "Start Race"
-	map_note.text = "Four races, one after another. 10, 8, 6, 4, 2, 1 points per race." if gp else "%d laps · %s AI" % [race.laps, race.DIFF_NAME[race.difficulty]] if race.mode != "tt" else "%d laps · no items · records kept per speed" % race.laps
+	map_note.text = "Four races, one after another. 10, 8, 6, 4, 2, 1 points per race." if gp else race_summary() if race.mode != "tt" else "%s speed · %d laps · no items" % [race.SPEED_NAME[race.speed_class], race.laps]
 	for i in map_cards.size():
 		var th: Dictionary = Tracks.THEMES[i]
 		var sel: bool = (not gp) and i == race.map_idx
@@ -560,46 +647,46 @@ func _build_settings() -> void:
 	var o := _overlay()
 	screens["settings"] = o
 	var vb: VBoxContainer = o.get_meta("vb")
-	vb.add_child(_label("Settings", 46, YELLOW, 14))
+	vb.add_child(_label("Settings", 44, YELLOW, 14))
 	var st: ConfigFile = race.settings
 	# two columns so everything fits on a phone screen without scrolling
 	var cols := HBoxContainer.new()
-	cols.add_theme_constant_override("separation", 34)
+	cols.add_theme_constant_override("separation", 30)
 	cols.alignment = BoxContainer.ALIGNMENT_CENTER
 	var left := VBoxContainer.new()
 	var right := VBoxContainer.new()
 	for c in [left, right]:
-		c.add_theme_constant_override("separation", 12)
+		c.add_theme_constant_override("separation", 11)
 		cols.add_child(c)
 	vb.add_child(cols)
 	left.add_child(_label("Game", 22, Color("ffd2a0"), 6))
 	right.add_child(_label("Graphics", 22, Color("ffd2a0"), 6))
-	_seg(left, "Gore:", ["Off", "On", "Extra"], race.gore_level, func(i): race.gore_level = i; race.gore.level = i; race.save_settings())
-	_seg(left, "Difficulty:", ["Easy", "Normal", "Hard"], race.difficulty, func(i): race.difficulty = i; race.save_settings())
-	_seg(left, "Speed:", race.SPEED_NAME, race.speed_class, func(i): race.speed_class = i; race.save_settings())
-	_seg(left, "Laps:", ["1", "2", "3", "4", "5"], race.laps - 1, func(i): race.laps = i + 1; race.save_settings())
 	var vols := [0.0, 0.35, 0.7, 1.0]
 	var vcur := 3
 	for i in vols.size():
 		if absf(vols[i] - Sfx.volume) < 0.05:
 			vcur = i
-	_seg(left, "Sound:", ["Off", "Low", "Medium", "High"], vcur, func(i): Sfx.volume = vols[i]; st.set_value("audio", "volume", vols[i]); st.save("user://settings.cfg"); Sfx.play("pick"))
-	_seg(right, "CRT filter:", ["Off", "On"], 1 if st.get_value("video", "crt", true) else 0, func(i): set_crt(i == 1))
-	_seg(right, "Anti-aliasing:", ["Off", "On"], 1 if st.get_value("video", "aa", true) else 0, func(i): set_aa(i == 1))
-	_seg(right, "Shadows:", ["Off", "On"], 1 if st.get_value("video", "shadows", true) else 0, func(i): set_shadows(i == 1))
-	_seg(right, "Speed effects:", ["Off", "Low", "Full"], race.fx.level, func(i): race.fx.set_level(i))
-	_seg(right, "Motion blur:", ["Off", "On"], 1 if race.fx.motion_blur else 0, func(i): race.fx.set_blur(i == 1))
-	_seg(right, "Resolution:", ["50%", "70%", "85%", "100%"], RES_SCALES.find(float(st.get_value("video", "res", 1.0))) if RES_SCALES.has(float(st.get_value("video", "res", 1.0))) else 3, func(i): set_res(RES_SCALES[i]))
+	_seg(left, "Sound:", ["Off", "Low", "Med", "High"], vcur, func(i): Sfx.volume = vols[i]; st.set_value("audio", "volume", vols[i]); st.save("user://settings.cfg"); Sfx.play("pick"))
+	_seg(left, "Gore:", ["Off", "On", "Extra"], race.gore_level, func(i): race.gore_level = i; race.gore.level = i; race.save_settings())
 	_seg(left, "Camera:", race.CAM_NAME, race.cam_mode, func(i): race.set_cam_mode(i))
-	var fs := _button("Fullscreen", Color("38b6a3"), 18)
+	_seg(left, "Speed effects:", ["Off", "Low", "Full"], race.fx.level, func(i): race.fx.set_level(i))
+	_seg(left, "Motion blur:", ["Off", "On"], 1 if race.fx.motion_blur else 0, func(i): race.fx.set_blur(i == 1))
+	_seg(right, "Resolution:", ["50%", "70%", "85%", "100%"], RES_SCALES.find(float(st.get_value("video", "res", 1.0))) if RES_SCALES.has(float(st.get_value("video", "res", 1.0))) else 3, func(i): set_res(RES_SCALES[i]))
+	_seg(right, "Shadows:", ["Off", "On"], 1 if st.get_value("video", "shadows", true) else 0, func(i): set_shadows(i == 1))
+	_seg(right, "Anti-aliasing:", ["Off", "On"], 1 if st.get_value("video", "aa", true) else 0, func(i): set_aa(i == 1))
+	_seg(right, "CRT filter:", ["Off", "On"], 1 if st.get_value("video", "crt", true) else 0, func(i): set_crt(i == 1))
+	var hb := _hbox(12)
+	var back := _button("Back", Color("6c5ce7"), 22)
+	back.pressed.connect(go_back)
+	var fs := _button("Fullscreen", Color("38b6a3"), 22)
 	fs.pressed.connect(toggle_fullscreen)
-	var fsc := CenterContainer.new()
-	fsc.add_child(fs)
-	right.add_child(fsc)
-	_back_button(vb)
+	hb.add_child(back)
+	hb.add_child(fs)
+	vb.add_child(hb)
 
 # ------------------------------------------------------------------ flow
 func on_race_start() -> void:
+	start_meter_reset()
 	for k in screens:
 		screens[k].visible = false
 	results.visible = false
@@ -624,8 +711,9 @@ func to_menu() -> void:
 
 func show_pause(on: bool) -> void:
 	pause_panel.visible = on
-	if on:
-		(pause_panel.get_meta("cam") as Button).text = "Camera: " + race.CAM_NAME[race.cam_mode]
+	if not on and settings_from_pause:
+		settings_from_pause = false
+		screens["settings"].visible = false
 
 func _build_results() -> void:
 	results = _overlay()
@@ -648,24 +736,35 @@ func _build_pause() -> void:
 	pause_panel.visible = false
 	var vb: VBoxContainer = pause_panel.get_meta("vb")
 	vb.add_child(_label("Paused", 48, YELLOW, 14))
-	var hb := _hbox(14)
-	var res := _button("Resume")
-	res.pressed.connect(func(): race.toggle_pause())
-	var camb := _button("Camera: " + race.CAM_NAME[race.cam_mode], Color("38b6a3"))
-	camb.pressed.connect(func():
-		race.cycle_camera()
-		camb.text = "Camera: " + race.CAM_NAME[race.cam_mode])
-	pause_panel.set_meta("cam", camb)
-	var quit := _button("Quit to Menu", Color("6c5ce7"))
-	pause_panel.set_meta("quit", quit)
-	quit.pressed.connect(func(): race.paused = false; pause_panel.visible = false; to_menu())
-	var fsb := _button("Fullscreen", Color("38b6a3"))
-	fsb.pressed.connect(toggle_fullscreen)
-	hb.add_child(res)
-	hb.add_child(camb)
-	hb.add_child(fsb)
-	hb.add_child(quit)
-	vb.add_child(hb)
+	for item in [["Resume", Color("ff4f8b"), func(): race.toggle_pause()],
+			["Settings", Color("6c5ce7"), func(): _open_pause_settings()],
+			["Fullscreen", Color("38b6a3"), func(): toggle_fullscreen()],
+			["Quit to Menu", Color(1, 1, 1, 0.18), func(): race.paused = false; pause_panel.visible = false; to_menu()]]:
+		var b := _button(item[0], item[1], 26)
+		b.custom_minimum_size = Vector2(280, 54)
+		b.pressed.connect(item[2])
+		var cc := CenterContainer.new()
+		cc.add_child(b)
+		vb.add_child(cc)
+		if item[0] == "Quit to Menu":
+			pause_panel.set_meta("quit", b)
+
+var settings_from_pause := false
+
+func _open_pause_settings() -> void:
+	Sfx.play("get", 0.4)
+	settings_from_pause = true
+	pause_panel.visible = false
+	(screens["settings"] as ColorRect).color = Color(0.1, 0.04, 0.13, 0.88)
+	screens["settings"].visible = true
+	move_child(screens["settings"], get_child_count() - 1)
+
+func _close_pause_settings() -> void:
+	settings_from_pause = false
+	screens["settings"].visible = false
+	(screens["settings"] as ColorRect).color = Color(0.12, 0.05, 0.16, 0.55)
+	if race.paused or race.online():
+		pause_panel.visible = true
 
 func _res_row(cells: Array, col: Color, size := 22) -> void:
 	for c in cells:
@@ -790,6 +889,9 @@ func _input(e: InputEvent) -> void:
 		var p: Vector2 = e.position / u
 		if e.pressed:
 			var role := ""
+			if sm_on and not sm_locked and race.state == "countdown" and _in_meter(p):
+				start_meter_tap()
+				return
 			if _hit("item", p):
 				role = "item"
 				race.item_pressed = true
@@ -908,6 +1010,76 @@ func icon(it: String, cx: float, cy: float, s: float) -> void:
 			draw_circle(c + Vector2(-0.14, -0.14) * k, 0.08 * k, Color.WHITE)
 
 # ------------------------------------------------------------------ draw
+# ------------------------------------------------------------------ start meter
+## Phone start boost: during the countdown a meter swings back and forth.
+## Tap it once; the closer to the middle of the green, the bigger the boost at GO.
+var sm_on := false
+var sm_t := 0.0
+var sm_pos := 0.5
+var sm_locked := false
+var sm_tier := -1           # -1 no tap, 0 weak, 1 good, 2 great, 3 perfect
+var sm_flash := 0.0
+const SM_NAMES := ["Weak start", "Good start!", "Great start!", "PERFECT START!"]
+const SM_BOOST := [0.4, 0.8, 1.2, 1.6]
+const SM_COL := [Color("ff8a6e"), Color("ffe36e"), Color("8ef07a"), Color("7fd6ff")]
+
+func start_meter_reset() -> void:
+	sm_on = touch_mode or OS.has_environment("STARTMETER")
+	sm_t = randf() * 2.0
+	sm_locked = false
+	sm_tier = -1
+	sm_flash = 0.0
+
+func start_meter_tick(dt: float) -> void:
+	if not sm_on:
+		return
+	if not sm_locked:
+		sm_t += dt
+		sm_pos = 0.5 + 0.5 * sin(sm_t * TAU * 0.95)
+	sm_flash = maxf(0.0, sm_flash - dt)
+
+func start_meter_tap() -> void:
+	sm_locked = true
+	var off := absf(sm_pos - 0.5)
+	sm_tier = 3 if off < 0.06 else (2 if off < 0.16 else (1 if off < 0.3 else 0))
+	sm_flash = 0.6
+	Sfx.play("pick", 0.5 + 0.2 * sm_tier)
+
+## Boost (seconds) earned by the tap, or 0 if the player never tapped.
+func start_meter_boost() -> float:
+	return SM_BOOST[sm_tier] if sm_tier >= 0 else 0.0
+
+func _meter_rect() -> Rect2:
+	return Rect2(W * 0.5 - 95, 132, 190, 52)
+
+func _in_meter(p: Vector2) -> bool:
+	return _meter_rect().grow(14).has_point(p)
+
+func _draw_start_meter() -> void:
+	if not sm_on or race.state != "countdown":
+		return
+	var r := _meter_rect()
+	draw_rect(Rect2(r.position * u, r.size * u), Color(0.12, 0.05, 0.16, 0.78))
+	draw_rect(Rect2(r.position * u, r.size * u), Color(1, 1, 1, 0.5), false, 1.5 * u)
+	var bx := r.position.x + 10
+	var bw := r.size.x - 20
+	var by := r.position.y + 22
+	var bh := 13.0
+	# zones: red | yellow | green | blue (perfect) | green | yellow | red
+	var zones := [[0.0, 0.2, Color("e2475e")], [0.2, 0.34, Color("f2c94c")], [0.34, 0.44, Color("6fd16b")], [0.44, 0.56, Color("5ec8ff")],
+		[0.56, 0.66, Color("6fd16b")], [0.66, 0.8, Color("f2c94c")], [0.8, 1.0, Color("e2475e")]]
+	for z in zones:
+		draw_rect(Rect2((bx + bw * z[0]) * u, by * u, bw * (z[1] - z[0]) * u, bh * u), z[2])
+	draw_rect(Rect2(bx * u, by * u, bw * u, bh * u), INKC, false, 1.5 * u)
+	var mx := bx + bw * sm_pos
+	var pts := PackedVector2Array([Vector2(mx - 5, by - 6) * u, Vector2(mx + 5, by - 6) * u, Vector2(mx, by + 2) * u])
+	draw_colored_polygon(pts, Color.WHITE)
+	draw_rect(Rect2((mx - 1.2) * u, (by - 1) * u, 2.4 * u, (bh + 2) * u), Color.WHITE)
+	if sm_locked:
+		T(SM_NAMES[sm_tier], W * 0.5, r.position.y + 13, 9, HORIZONTAL_ALIGNMENT_CENTER, SM_COL[sm_tier])
+	else:
+		T("TAP IN THE BLUE FOR A BOOST!", W * 0.5, r.position.y + 13, 7, HORIZONTAL_ALIGNMENT_CENTER, Color.WHITE)
+
 func _draw() -> void:
 	var vs := get_viewport_rect().size
 	u = vs.y / 225.0
@@ -1019,6 +1191,8 @@ func _draw() -> void:
 		T("muted", RX, 70, 7, HORIZONTAL_ALIGNMENT_RIGHT)
 	if touch_mode:
 		_draw_touch()
+
+	_draw_start_meter()
 
 func _draw_minimap(o: Vector2, s: float) -> void:
 	var w: WorldGen = race.world

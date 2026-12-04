@@ -120,6 +120,8 @@ func _ready() -> void:
 		for a in uargs:
 			if a.begins_with("--menushot="):
 				add_child(load("res://tools/lobbyshot.gd").new())
+			if a.begins_with("--smtest="):
+				add_child.call_deferred(load("res://tools/startmeter_test.gd").new())
 	if OS.has_feature("web"):
 		# test hooks: ?nettest=host or ?nettest=JOINCODE (runs AI-driven, logs to console)
 		var nt := str(JavaScriptBridge.eval("new URLSearchParams(location.search).get('nettest') || ''", true))
@@ -766,6 +768,7 @@ func _process(dt: float) -> void:
 		shots.pop_front()
 	if state == "countdown":
 		cd -= dt
+		hud.start_meter_tick(dt)
 		var n := ceili(cd)
 		if n != last_num and n > 0:
 			last_num = n
@@ -777,6 +780,14 @@ func _process(dt: float) -> void:
 			if Input.is_action_pressed("accelerate") and gas_press_cd < 0.6:
 				player.boost = 1.3
 				msg("Rocket start!", Color("ffe36e"))
+			# phone start meter
+			var sb: float = hud.start_meter_boost()
+			if sb > 0.0:
+				player.boost = maxf(player.boost, sb)
+				player.boost_col = hud.SM_COL[hud.sm_tier]
+				msg(hud.SM_NAMES[hud.sm_tier], hud.SM_COL[hud.sm_tier])
+				fx.event("pad" if hud.sm_tier >= 2 else "mt", 2.0)
+				Sfx.play("boost", 0.6 + 0.15 * hud.sm_tier)
 			for k in racers:
 				if not k.is_player and not k.puppet and randf() < 0.4:
 					k.boost = 0.8 + randf() * 0.5
