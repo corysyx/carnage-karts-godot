@@ -121,6 +121,8 @@ func _ready() -> void:
 		for a in uargs:
 			if a.begins_with("--menushot="):
 				add_child(load("res://tools/lobbyshot.gd").new())
+			if a.begins_with("--treetest="):
+				add_child.call_deferred(load("res://tools/tree_test.gd").new())
 			if a.begins_with("--itemtest="):
 				add_child.call_deferred(load("res://tools/item_test.gd").new())
 			if a.begins_with("--smtest="):
@@ -939,14 +941,28 @@ func _collide_racers() -> void:
 				var l := sqrt(l2)
 				var push := (2.0 * Kart.RADIUS - l) * 0.5
 				var n := d / l
+				# no slowdown: each kart gets a quick sideways shove away from the
+				# other, harder the faster they came together
+				var va := a.forward() * a.speed
+				var vb := b.forward() * b.speed
+				var closing := maxf(0.0, -(vb - va).dot(n))
+				var imp := clampf(2.5 + closing * 0.4, 2.5, 6.5)
+				var fresh := false
 				if not a.puppet:
 					a.pos -= n * push * (2.0 if b.puppet else 1.0)
-					a.speed *= 0.97
+					var cur: float = a.nudge.dot(-n)
+					if cur < imp:
+						a.nudge += -n * (imp - cur)
+						fresh = fresh or imp - cur > 1.5
 				if not b.puppet:
 					b.pos += n * push * (2.0 if a.puppet else 1.0)
-					b.speed *= 0.97
-				if (a.is_player or b.is_player) and randf() < 0.2:
+					var cur2: float = b.nudge.dot(n)
+					if cur2 < imp:
+						b.nudge += n * (imp - cur2)
+						fresh = fresh or imp - cur2 > 1.5
+				if fresh and (a.is_player or b.is_player):
 					Sfx.play("bump", 0.6)
+					shake = maxf(shake, 0.12)
 
 func _update_projectiles(dt: float) -> void:
 	var N := world.N

@@ -105,6 +105,7 @@ func build(th: Dictionary) -> void:
 	_build_pads()
 	_build_roadside()
 	_build_scenery()
+	_plug_obstacle_gaps()
 	var fracs: Array = [0.16, 0.4, 0.62, 0.84] if N * SPACING < 600.0 else [0.12, 0.27, 0.43, 0.58, 0.73, 0.88]
 	for f: float in fracs:
 		var k := int(f * N)
@@ -974,6 +975,31 @@ func _add_obstacle(p: Vector2, r: float) -> void:
 	if not obstacles.has(key):
 		obstacles[key] = []
 	obstacles[key].append(Vector3(p.x, p.y, r))
+
+## Trees/rocks with a gap narrower than a kart between them form a wedge a
+## kart can get jammed in. Plug those gaps so the pair acts as one solid clump.
+func _plug_obstacle_gaps() -> void:
+	var all := []
+	for key in obstacles:
+		for o in obstacles[key]:
+			all.append(o)
+	var plugs := []
+	for o: Vector3 in all:
+		var c := Vector2(o.x, o.y)
+		for o2: Vector3 in obstacles_near(c):
+			if o2 == o or (o2.x < o.x) or (o2.x == o.x and o2.y <= o.y):
+				continue                # each pair once
+			var c2 := Vector2(o2.x, o2.y)
+			var dist := c.distance_to(c2)
+			var gap := dist - o.z - o2.z
+			if gap > 0.0 and gap < 1.8:
+				var dir := (c2 - c) / dist
+				plugs.append(Vector3(0, 0, 0) + Vector3((c + dir * (o.z + gap * 0.5)).x, (c + dir * (o.z + gap * 0.5)).y, gap * 0.5 + 0.35))
+	for pl: Vector3 in plugs:
+		_add_obstacle(Vector2(pl.x, pl.y), pl.z)
+	obstacle_plugs = plugs.size()
+
+var obstacle_plugs := 0
 
 ## Obstacles within reach of p (for kart collisions).
 func obstacles_near(p: Vector2) -> Array:

@@ -89,6 +89,14 @@ var steer_vis := 0.0
 ## Player steering builds up instead of snapping to full lock (digital keys,
 ## quick thumb flicks). Lets go quicker than it builds.
 var steer_s := 0.0
+## Sideways shove from bumping another kart (m/s), fades out quickly.
+var nudge := Vector2.ZERO
+var last_thr := 0.0
+var p_start := Vector2.ZERO    # where the kart was at the start of this physics step
+var ob_stuck := 0.0          # time spent pressing into a tree/rock without moving
+var ob_cool := 0.0
+var unstick_tries := 0
+const DRIFT_IN := 0.75       # seconds to swing fully into a drift
 const STEER_IN := 0.32       # seconds from straight to full lock
 const STEER_OUT := 0.12      # seconds from full lock back to straight
 var drift_vis := 0.0
@@ -191,6 +199,8 @@ func step(dt: float, inp: Dictionary) -> void:
 			respawn()
 		return
 	var thr: float = inp.thr
+	last_thr = thr
+	p_start = pos
 	var st_raw: float = inp.steer
 	var st: float = st_raw
 	if is_player:
@@ -253,10 +263,12 @@ func step(dt: float, inp: Dictionary) -> void:
 		# Locked into the drift: the stick only tightens (into the turn) or
 		# widens (away from it); you can never straighten out or turn the other way.
 		# drift_in eases the kart into the drift over ~0.45 s instead of snapping.
-		drift_in = minf(1.0, drift_in + dt / 0.45)
+		drift_in = minf(1.0, drift_in + dt / DRIFT_IN)
+		# slow start, then swings round: no snap into the turn
 		var e := drift_in * drift_in * (3.0 - 2.0 * drift_in)
+		e *= e * (2.0 - e)
 		var into := st * float(drift_dir)
-		var tight := lerpf(0.35, 1.1, (into + 1.0) * 0.5)
+		var tight := lerpf(0.3, 0.98, (into + 1.0) * 0.5)
 		var drift_rate := float(drift_dir) * 2.3 * float(sp.hdl) * hmul * tight
 		a += lerpf(st * turn, drift_rate, e) * dt
 		# the back end swings out: a little sideways slide to the outside
@@ -270,7 +282,11 @@ func step(dt: float, inp: Dictionary) -> void:
 	if squash > 0.0:
 		squash = maxf(0.0, squash - dt * 5.0)
 	# move + fences
-	var np := pos + forward() * speed * dt
+	var np := pos + forward() * speed * dt + nudge * dt
+	nudge *= exp(-7.0 * dt)
+	if nudge.length_squared() < 0.0004:
+		nudge = Vector2.ZERO
+	ob_cool = maxf(0.0, ob_cool - dt)
 	var nn := world.nearest_local(np, seg, 20)
 	var klim: float = world.klim_at(int(nn.x), nn.y)
 	if absf(nn.y) > klim and not world.is_open(int(nn.x), nn.y):
@@ -304,7 +320,8 @@ func step(dt: float, inp: Dictionary) -> void:
 	else:
 		pos = np
 		nr = nn
-	_hit_obstacles()
+	_hit_obstacles(dt)
+	_unstick(dt)
 	var gg := world.ground(pos, nr)
 	var gh := gg.x
 	if on_ground:
@@ -563,6 +580,8 @@ func _clear_motion_visuals() -> void:
 	drift_vis = 0.0
 	steer_vis = 0.0
 	steer_s = 0.0
+	nudge = Vector2.ZERO
+	ob_stuck = 0.0
 	squash = 0.0
 	tilt_n = Vector3.UP
 	pitch_v = 0.0
@@ -673,40 +692,117 @@ func knock_out() -> void:
 
 ## Trees, rocks and signs out on the run-off are solid: glance off them, or
 ## stop dead (and bounce back a little) if you drive straight into one.
-func _hit_obstacles() -> void:
+func _hit_obstacles(dt: float) -> void:
 	if world.lat_n(int(nr.x), nr.y) < WorldGen.WALL_IN:
+		ob_stuck = 0.0
 		return
-	for ob: Vector3 in world.obstacles_near(pos):
-		var c := Vector2(ob.x, ob.y)
-		var rr := ob.z + 0.7
-		var d := pos - c
-		var dl := d.length_squared()
-		if dl >= rr * rr or dl < 0.0001:
-			continue
-		var n := d.normalized()
-		pos = c + n * rr
-		var fwd := forward() * signf(speed + 0.0001)
-		var into := -fwd.dot(n)          # 1 = head on
-		if into <= 0.0:
-			continue
-		if into > 0.65 and absf(speed) > 5.0:
+	# push out of every tree/rock we overlap; a few passes so two close
+	# trees can't trap the kart by pushing it back and forth
+	var hit_n := Vector2.ZERO
+	var touching := 0
+	for _pass in 3:
+		var moved := false
+		for ob: Vector3 in world.obstacles_near(pos):
+			var c := Vector2(ob.x, ob.y)
+			var rr := ob.z + 0.7
+			var d := pos - c
+			var dl := d.length_squared()
+			if dl >= rr * rr:
+				continue
+			var n := d.normalized() if dl > 0.0001 else -forward()
+			pos = c + n * rr
+			hit_n += n
+			touching += 1
+			moved = true
+		if not moved:
+			break
+	if touching == 0:
+		return
+	# don't let a tree push us through the fence
+	var nn := world.nearest_local(pos, seg, 10)
+	var klim: float = world.klim_at(int(nn.x), nn.y)
+	if absf(nn.y) > klim and not world.is_open(int(nn.x), nn.y):
+		var i := int(nn.x)
+		var foot := world.P[i].lerp(world.P[(i + 1) % world.N], nn.z)
+		pos = foot + (pos - foot).normalized() * klim
+	var n := hit_n.normalized() if hit_n.length_squared() > 0.0001 else -forward()
+	var fwd := forward() * signf(speed + 0.0001)
+	var into := -fwd.dot(n)          # 1 = head on
+	var tang := Vector2(-n.y, n.x)
+	if tang.dot(forward()) < 0.0:
+		tang = -tang
+	if into > 0.0:
+		if into > 0.65 and absf(speed) > 5.0 and ob_cool <= 0.0:
 			speed *= -0.25
 			squash = 0.6
+			ob_cool = 0.5
 			if is_player:
 				Sfx.play("bump")
 				race.fx.event("hit")
+			for _s in 4:
+				race.gore.spark(Vector3(pos.x - n.x * 0.6, z + 0.4, pos.y - n.y * 0.6), Color("ffe680") if randf() < 0.5 else Color("c8b89a"))
 		else:
-			speed *= 1.0 - 0.45 * into
-			var tang := Vector2(-n.y, n.x)
-			if tang.dot(fwd) < 0.0:
-				tang = -tang
+			# glance off: lose some speed and turn along the trunk (frame-rate independent)
+			speed -= speed * into * 3.0 * dt
 			if speed > 0.0:
-				a += adiff(a, atan2(tang.y, tang.x)) * 0.5
-			if is_player:
+				a += adiff(a, atan2(tang.y, tang.x)) * minf(1.0, 6.0 * dt)
+			if is_player and ob_cool <= 0.0:
+				ob_cool = 0.35
 				Sfx.play("bump", 0.6)
 				race.fx.event("bump")
-		for _s in 4:
-			race.gore.spark(Vector3(pos.x - n.x * 0.6, z + 0.4, pos.y - n.y * 0.6), Color("ffe680") if randf() < 0.5 else Color("c8b89a"))
+
+## Off the road, holding the gas and going nowhere (jammed in trees and rocks,
+## against the fence, or at a bank too steep to climb)? After half a second,
+## pop out towards the road (always clear) and point back along the track.
+func _unstick(dt: float) -> void:
+	if ko > 0.0 or finished or nr.x < 0:
+		ob_stuck = 0.0
+		return
+	var off_road: bool = world.lat_n(int(nr.x), nr.y) > WorldGen.HALF - 0.5
+	var real_v := pos.distance_to(p_start) / maxf(dt, 0.001)
+	if off_road and last_thr != 0.0 and real_v < 1.5 and spin <= 0.0 and stun <= 0.0:
+		ob_stuck += dt
+	else:
+		ob_stuck = maxf(0.0, ob_stuck - dt * 2.0)
+	if not off_road or real_v > 4.0:
+		unstick_tries = 0
+	if ob_stuck < 0.5:
+		return
+	ob_stuck = 0.0
+	var ii := int(nr.x)
+	var foot := world.P[ii].lerp(world.P[(ii + 1) % world.N], nr.z)
+	var to_road := (foot - pos).normalized()
+	var along: Vector2 = world.T[ii]
+	# try the road first, then diagonals, then along the fence either way
+	for dir: Vector2 in [to_road, (to_road + along).normalized(), (to_road - along).normalized(), along, -along]:
+		if _path_clear(dir):
+			nudge = dir * 6.0
+			var aim := (along + to_road * 0.6).normalized()
+			a += adiff(a, atan2(aim.y, aim.x)) * 0.6
+			if speed < 0.0:
+				speed = 0.0
+			unstick_tries += 1
+			if is_player:
+				Sfx.play("bump", 0.5)
+			break
+	# boxed in on every side, or still jammed after a few goes: back on the road
+	if unstick_tries >= 3 or nudge.length() < 1.0:
+		unstick_tries = 0
+		respawn()
+
+## True if the kart could move 2.4 m this way without hitting a tree, rock or fence.
+func _path_clear(dir: Vector2) -> bool:
+	for d: float in [0.8, 1.6, 2.4]:
+		var q := pos + dir * d
+		for ob: Vector3 in world.obstacles_near(q):
+			if q.distance_to(Vector2(ob.x, ob.y)) < ob.z + 0.75:
+				return false
+		var nq := world.nearest_local(q, seg, 20)
+		if absf(nq.y) > world.klim_at(int(nq.x), nq.y) - 0.1 and not world.is_open(int(nq.x), nq.y):
+			return false
+		if world.ground(q, nq).x - z > 0.8:
+			return false
+	return true
 
 ## Ground height at a point near this kart (road, kerb or terrain).
 func ground_at(p: Vector2) -> float:
