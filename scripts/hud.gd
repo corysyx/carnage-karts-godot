@@ -1004,12 +1004,76 @@ func icon(it: String, cx: float, cy: float, s: float) -> void:
 			draw_rect(Rect2(c + Vector2(-0.04, 0.0) * k, Vector2(0.08, 0.45) * k), Color("fff7e8"))
 			draw_circle(c + Vector2(0, -0.12) * k, 0.3 * k, Color("ff6fa8"))
 			draw_arc(c + Vector2(0, -0.12) * k, 0.17 * k, 0, 4.5, 12, Color.WHITE, 2.0 * u)
+		"fakebox":
+			var bs := 0.36 * k
+			draw_rect(Rect2(c - Vector2(bs, bs), Vector2(bs, bs) * 2.0), Color.from_hsv(fmod(race.t * 0.25, 1.0), 0.5, 1.0))
+			draw_rect(Rect2(c - Vector2(bs, bs), Vector2(bs, bs) * 2.0), INKC, false, 1.5 * u)
+			draw_line(c + Vector2(0.18, -0.3) * k, c + Vector2(0.02, -0.05) * k, Color("fff36e"), 2.0 * u)
+			draw_line(c + Vector2(0.02, -0.05) * k, c + Vector2(0.22, -0.05) * k, Color("fff36e"), 2.0 * u)
+			draw_line(c + Vector2(0.22, -0.05) * k, c + Vector2(0.05, 0.3) * k, Color("fff36e"), 2.0 * u)
 		"shield":
 			draw_circle(c, 0.4 * k, Color("7fd6ff"))
 			draw_circle(c, 0.33 * k, Color("b9ecff"))
 			draw_circle(c + Vector2(-0.14, -0.14) * k, 0.08 * k, Color.WHITE)
 
 # ------------------------------------------------------------------ draw
+# ------------------------------------------------------------------ carrot lock-on
+var lock_target: Kart = null
+var lock_t := 0.0           # 0 when a new target is picked, grows as the reticle snaps in
+var warn_beep := 0.0
+
+func _draw_lock_on() -> void:
+	var P: Kart = race.player
+	if P == null or race.cam == null or not (race.state == "race" or race.state == "finished"):
+		lock_target = null
+		return
+	var dt := get_process_delta_time()
+	# reticle on whoever a Carrot Rocket would chase right now
+	var tg: Kart = null
+	if P.cur_item() == "rocket" and P.ko <= 0.0 and not P.finished and P.roulette <= 0.0:
+		tg = race.rocket_target(P, race.aim_dir() < 0)
+	if tg != lock_target:
+		lock_target = tg
+		lock_t = 0.0
+		if tg:
+			Sfx.play("lock", 0.7)
+	if tg:
+		lock_t += dt
+		var wp := Vector3(tg.pos.x, tg.z + 0.9, tg.pos.y)
+		if not race.cam.is_position_behind(wp):
+			var sp: Vector2 = race.cam.unproject_position(wp) / u
+			var snap := clampf(lock_t / 0.25, 0.0, 1.0)
+			var r := lerpf(34.0, 13.0, snap) + sin(race.t * 8.0) * 0.8 * snap
+			var col := Color(1.0, 0.25, 0.3, 0.35 + 0.6 * snap)
+			var rot: float = race.t * 2.0 + (1.0 - snap) * 3.0
+			draw_arc(sp * u, r * u, 0, TAU, 32, Color(INKC, col.a * 0.6), 3.5 * u)
+			draw_arc(sp * u, r * u, 0, TAU, 32, col, 1.6 * u)
+			for i in 4:
+				var a: float = rot + i * PI * 0.5
+				var d := Vector2(cos(a), sin(a))
+				draw_line((sp + d * (r - 4.0)) * u, (sp + d * (r + 5.0)) * u, Color(INKC, col.a), 3.5 * u)
+				draw_line((sp + d * (r - 4.0)) * u, (sp + d * (r + 5.0)) * u, col, 1.6 * u)
+			draw_circle(sp * u, 1.4 * u, col)
+			if snap >= 1.0:
+				T("LOCKED", sp.x, sp.y - r - 4.0, 6, HORIZONTAL_ALIGNMENT_CENTER, Color("ff5a6a"))
+	# warning: a carrot in flight is chasing you
+	var incoming := false
+	for p in race.projectiles:
+		if p.type == "rocket" and p.target == P and p.owner != P and p.life > 0.0:
+			incoming = true
+			break
+	if incoming and P.ko <= 0.0:
+		warn_beep -= dt
+		if warn_beep <= 0.0:
+			warn_beep = 0.35
+			Sfx.play("lock", 0.9)
+		if int(race.t * 6.0) % 2 == 0:
+			C(W * 0.5 - 58, 59, 10, Color("ff3355"))
+			T("!", W * 0.5 - 58, 65.5, 15, HORIZONTAL_ALIGNMENT_CENTER, Color.WHITE)
+		T("CARROT INCOMING!", W * 0.5 - 44, 63, 9, HORIZONTAL_ALIGNMENT_LEFT, Color("ff7a8a"))
+	else:
+		warn_beep = 0.0
+
 # ------------------------------------------------------------------ start meter
 ## Phone start boost: during the countdown a meter swings back and forth.
 ## Tap it once; the closer to the middle of the green, the bigger the boost at GO.
@@ -1096,6 +1160,10 @@ func _draw() -> void:
 			draw_rect(Rect2((s.x + d.dx - d.w / 2.0) * u, s.y * u, d.w * u, l * u), col)
 			C(s.x + d.dx, s.y + l, d.w * 0.75, col)
 		C(s.x - s.r * 0.2, s.y - s.r * 0.2, s.r * 0.55, Color(0.35, 0.0, 0.03, a * 0.6))
+	if race.zap_flash > 0.0:
+		var za: float = race.zap_flash * (0.6 + 0.4 * sin(race.t * 60.0))
+		draw_rect(Rect2(0, 0, W * u, 225.0 * u), Color(0.5, 0.85, 1.0, za * 0.18))
+		draw_rect(Rect2(4 * u, 4 * u, (W - 8) * u, 217 * u), Color(0.55, 0.9, 1.0, za * 0.6), false, 5.0 * u)
 	if race.hit_flash > 0.0:
 		var fc := Color(0.8, 0.0, 0.08) if race.gore_level > 0 else Color(1.0, 0.9, 0.43)
 		for i in 6:
@@ -1139,7 +1207,7 @@ func _draw() -> void:
 		RR(bx, yy, bs, bs, Color(1, 0.89, 0.43, 0.28) if act else Color(1, 1, 1, 0.16), YELLOW if act else Color(1, 1, 1, 0.7), 3.0 if act else 1.8, 8)
 		var it = null
 		if si == rs:
-			it = race.ITEMS[int(race.t * 14.0) % 6]
+			it = race.ITEMS[int(race.t * 14.0) % race.ITEMS.size()]
 		elif P.items[si] != null:
 			it = P.items[si]
 		if it != null:
@@ -1195,6 +1263,7 @@ func _draw() -> void:
 		_draw_touch()
 
 	_draw_start_meter()
+	_draw_lock_on()
 
 func _draw_minimap(o: Vector2, s: float) -> void:
 	var w: WorldGen = race.world
@@ -1209,7 +1278,7 @@ func _draw_minimap(o: Vector2, s: float) -> void:
 	draw_polyline(pts, Color.WHITE, 3.5 * u * lw)
 	C(c.x + w.P[0].x * sc, c.y + w.P[0].y * sc, 2.5, YELLOW)
 	for p in race.projectiles:
-		if p.speed > 0.0:
+		if p.speed > 0.0 or p.type == "fakebox":
 			continue
 		var q: Vector2 = c + p.pos * sc
 		draw_rect(Rect2((q - Vector2(1.5, 1.5)) * u, Vector2(3, 3) * u), Color("ff3355") if p.type == "mine" else Color("7be05a"))

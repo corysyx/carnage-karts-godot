@@ -47,6 +47,7 @@ var spin := 0.0
 var spin_a := 0.0
 var invuln := 0.0
 var shield := 0.0
+var stun := 0.0               # Zap Box shock: no control, sparks, buzzing
 var boost := 0.0
 var last_pad := -1
 var air_n := 0
@@ -186,6 +187,12 @@ func step(dt: float, inp: Dictionary) -> void:
 		return
 	var thr: float = inp.thr
 	var st: float = inp.steer
+	if stun > 0.0:
+		stun -= dt
+		thr = 0.0
+		st = 0.0
+		boost = 0.0
+		speed *= 1.0 - 2.2 * dt
 	if spin > 0.0:
 		spin -= dt
 		thr = 0.0
@@ -371,7 +378,7 @@ func _start_drift(st: float) -> void:
 	drift_in = 0.0
 
 func _drift(dt: float, inp: Dictionary, thr: float, st: float, surf: int) -> void:
-	var held: bool = inp.get("drift", false) and spin <= 0.0
+	var held: bool = inp.get("drift", false) and spin <= 0.0 and stun <= 0.0
 	var pressed := held and not drift_prev
 	drift_prev = held
 	hop_t += dt
@@ -392,7 +399,7 @@ func _drift(dt: float, inp: Dictionary, thr: float, st: float, surf: int) -> voi
 		_start_drift(st)
 	if drift_dir == 0:
 		return
-	var cancel := thr < 0.0 or speed < 4.0 or spin > 0.0
+	var cancel := thr < 0.0 or speed < 4.0 or spin > 0.0 or stun > 0.0
 	if not held or cancel:
 		if not cancel and drift_tier > 0:
 			boost = maxf(boost, TIER_BOOST[drift_tier])
@@ -451,6 +458,7 @@ func respawn() -> void:
 	invuln = 1.6
 	ko = 0.0
 	spin = 0.0
+	stun = 0.0
 	_clear_motion_visuals()
 	off_t = 0.0
 	drown = false
@@ -639,6 +647,7 @@ func knock_out() -> void:
 	roulette = 0.0
 	shield = 0.0
 	spin = 0.0
+	stun = 0.0
 	_clear_motion_visuals()
 	kos += 1
 	_set_wreck(true)
@@ -733,6 +742,9 @@ func sync_visual(dt: float) -> void:
 	body.position.y = bob
 	body.rotation.z = steer_vis * 0.08 * signf(speed + 0.01)
 	body.scale = Vector3(1.0 + squash * 0.12, 1.0 - squash * 0.22, 1.0 + squash * 0.12)
+	if stun > 0.0:
+		body.position += Vector3(randf_range(-0.05, 0.05), randf_range(0.0, 0.06), randf_range(-0.05, 0.05))
+		body.rotation.z += randf_range(-0.12, 0.12)
 	driver.rotation.z = -steer_vis * 0.22
 	head.rotation.z = -steer_vis * 0.12
 	head.rotation.y = -steer_vis * 0.25
@@ -748,7 +760,7 @@ func sync_visual(dt: float) -> void:
 func net_pack() -> PackedFloat32Array:
 	return PackedFloat32Array([idx, pos.x, pos.y, z, a, speed, steer_vis, drift_vis, drift_tier,
 		boost, ko, 1.0 if drown else 0.0, shield, spin_a, invuln, lap, seg, prog,
-		1.0 if finished else 0.0, finish_time, squash, 1.0 if on_ground else 0.0, kos])
+		1.0 if finished else 0.0, finish_time, squash, 1.0 if on_ground else 0.0, kos, stun])
 
 func net_apply(d: PackedFloat32Array) -> void:
 	if d.size() < 23:
@@ -789,6 +801,8 @@ func net_apply(d: PackedFloat32Array) -> void:
 	squash = d[20]
 	on_ground = d[21] > 0.5
 	kos = int(d[22])
+	if d.size() > 23:
+		stun = d[23]
 	net_age = 0.0
 	if not has_net:
 		has_net = true

@@ -15,7 +15,7 @@ func _ready() -> void:
 	inst = self
 	# Synthesised fallbacks (tools/make_sfx.py), replaced by ElevenLabs recordings
 	# in assets/sfx/el/ where they exist. Several takes of a sound = random pick each time.
-	for n in ["pick", "get", "fire", "splat", "boom", "boing", "beep", "beep_hi", "shield", "boost", "bump", "splash", "whoosh"]:
+	for n in ["pick", "get", "fire", "splat", "boom", "boing", "beep", "beep_hi", "shield", "boost", "bump", "splash", "whoosh", "zap", "lock"]:
 		var takes: Array = []
 		for i in range(1, 9):
 			var path := "res://assets/sfx/el/%s%d.ogg" % [n, i]

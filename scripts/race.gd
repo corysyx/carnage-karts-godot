@@ -2,8 +2,8 @@ extends Node3D
 ## Game flow: menu -> countdown -> race -> results. Owns the racers, camera,
 ## item boxes, projectiles, and wires up HUD, gore and sound.
 
-const ITEMS := ["rocket", "saw", "mine", "slime", "boost", "shield"]
-const ITEM_NAME := {"rocket": "Carrot Rocket", "saw": "Buzz Saw", "mine": "Spike Mine", "slime": "Slime Puddle", "boost": "Sugar Rush", "shield": "Bubble Shield"}
+const ITEMS := ["rocket", "saw", "mine", "slime", "boost", "shield", "fakebox"]
+const ITEM_NAME := {"rocket": "Carrot Rocket", "saw": "Buzz Saw", "mine": "Spike Mine", "slime": "Slime Puddle", "boost": "Sugar Rush", "shield": "Bubble Shield", "fakebox": "Zap Box"}
 const KILL_LINES := ["turned you into jam!", "popped you like a juice box!", "made a critter smoothie out of you!", "sent you to the big meadow in the sky!"]
 const SPLAT_LINES := ["SPLAT! You turned {n} into jam!", "SQUISH! {n} is now road paint!", "KABLOOEY! Bye bye, {n}!", "{n} went everywhere!"]
 const MODES := ["quick", "gp", "tt"]
@@ -33,6 +33,7 @@ var last_num := 4
 var gas_press_cd := 9.0
 var shake := 0.0
 var hit_flash := 0.0
+var zap_flash := 0.0
 var cam_a := 0.0
 var cam_h := 5.0
 var selected := 0
@@ -120,6 +121,8 @@ func _ready() -> void:
 		for a in uargs:
 			if a.begins_with("--menushot="):
 				add_child(load("res://tools/lobbyshot.gd").new())
+			if a.begins_with("--itemtest="):
+				add_child.call_deferred(load("res://tools/item_test.gd").new())
 			if a.begins_with("--smtest="):
 				add_child.call_deferred(load("res://tools/startmeter_test.gd").new())
 	if OS.has_feature("web"):
@@ -346,16 +349,7 @@ func _build_boxes() -> void:
 		mi.mesh = bm
 		mi.material_override = WorldGen.toon(Color.WHITE, false, 0.04)
 		n.add_child(mi)
-		var lbl := Label3D.new()
-		lbl.text = "?"
-		lbl.font_size = 96
-		lbl.outline_size = 18
-		lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		lbl.pixel_size = 0.008
-		lbl.no_depth_test = false
-		lbl.modulate = Color.WHITE
-		lbl.outline_modulate = Color("2a1830")
-		n.add_child(lbl)
+		ItemModels.box_faces(mi, "?")
 		add_child(n)
 		boxes.append({"node": n, "mesh": mi, "pos": spot + Vector3(0, 1.0, 0), "active": true, "t": 0.0, "ph": randf() * 6.0})
 
@@ -525,8 +519,14 @@ func swap_slot(k: Kart, to: int) -> void:
 		Sfx.play("get", 0.4)
 
 func roll_item(rank: int) -> String:
+	# leader only gets traps
+	if rank == 0:
+		return _pick({"slime": 30.0, "mine": 35.0, "fakebox": 35.0})
 	var tt := rank / 5.0
-	var w := {"rocket": 35.0 * tt, "boost": 6.0 + 26.0 * tt, "saw": 15.0 + 6.0 * tt, "shield": 20.0 - 10.0 * tt, "mine": 30.0 - 25.0 * tt, "slime": 30.0 - 27.0 * tt}
+	var w := {"fakebox": 16.0 * (1.0 - tt) * (1.0 - tt), "rocket": 35.0 * tt, "boost": 6.0 + 26.0 * tt, "saw": 15.0 + 6.0 * tt, "shield": 20.0 - 10.0 * tt, "mine": 30.0 - 25.0 * tt, "slime": 30.0 - 27.0 * tt}
+	return _pick(w)
+
+func _pick(w: Dictionary) -> String:
 	var s := 0.0
 	for k in w:
 		s += w[k]
@@ -535,7 +535,15 @@ func roll_item(rank: int) -> String:
 		r -= w[k]
 		if r <= 0.0:
 			return k
-	return "boost"
+	return w.keys()[0]
+
+## Who a Carrot Rocket fired now would chase (also drives the HUD lock-on reticle).
+func rocket_target(k: Kart, back: bool) -> Kart:
+	if back:
+		var behind := order.filter(func(o): return o.rank > k.rank and o.ko <= 0.0 and not o.finished)
+		return behind[0] if behind.size() > 0 else null
+	var ahead := order.filter(func(o): return o.rank < k.rank and o.ko <= 0.0 and not o.finished)
+	return ahead[ahead.size() - 1] if ahead.size() > 0 else null
 
 func use_item(k: Kart, aim_d: int) -> void:
 	var si := k.cur_slot()
@@ -557,7 +565,7 @@ func _fire(k: Kart, it: String, aim_d: int, forced_target: Kart, pid: int) -> vo
 		pid = (net.my_id if online() else 0) * 100000 + pid_n
 	var target_slot := -1
 	var f := k.forward()
-	var back := aim_d < 0 or (aim_d == 0 and (it == "mine" or it == "slime"))
+	var back := aim_d < 0 or (aim_d == 0 and (it == "mine" or it == "slime" or it == "fakebox"))
 	var sg := -1.0 if back else 1.0
 	var fa := k.a + PI if back else k.a
 	var fwd_v := 0.0 if back else maxf(k.speed, 0.0)
@@ -567,23 +575,20 @@ func _fire(k: Kart, it: String, aim_d: int, forced_target: Kart, pid: int) -> vo
 			var target: Kart = forced_target
 			if remote:
 				pass
-			elif back:
-				var behind := order.filter(func(o): return o.rank > k.rank and o.ko <= 0.0 and not o.finished)
-				target = behind[0] if behind.size() > 0 else null
 			else:
-				var ahead := order.filter(func(o): return o.rank < k.rank and o.ko <= 0.0 and not o.finished)
-				target = ahead[ahead.size() - 1] if ahead.size() > 0 else null
+				target = rocket_target(k, back)
 			target_slot = target.idx if target else -1
 			_spawn_proj("rocket", k.pos + f * 1.5 * sg, k.z + 0.75, fa, fwd_v + 28.75, k, 7.0, {"target": target, "dir": int(sg), "seg": k.seg, "pid": pid})
 			if loud: Sfx.play("fire")
 		"saw":
 			_spawn_proj("saw", k.pos + f * 1.5 * sg, k.z + 0.5, fa, fwd_v + 25.0, k, 4.5, {"pid": pid})
 			if loud: Sfx.play("fire")
-		"mine", "slime":
+		"mine", "slime", "fakebox":
+			var life := 35.0 if it == "slime" else 45.0
 			if back:
-				_spawn_proj(it, k.pos - f * 2.0, k.z, 0.0, 0.0, k, 45.0 if it == "mine" else 35.0, {"pid": pid})
+				_spawn_proj(it, k.pos - f * 2.0, k.z, 0.0, 0.0, k, life, {"pid": pid})
 			else:
-				_spawn_proj(it, k.pos + f * 1.5, k.z + 0.5, k.a, maxf(k.speed, 0.0) + 13.75, k, 45.0 if it == "mine" else 35.0, {"fly": 0.55, "pid": pid})
+				_spawn_proj(it, k.pos + f * 1.5, k.z + 0.5, k.a, maxf(k.speed, 0.0) + 13.75, k, life, {"fly": 0.55, "pid": pid})
 			if k.is_player: Sfx.play("bump")
 		"boost":
 			k.boost = 2.2
@@ -664,6 +669,9 @@ func hit_kart(k: Kart, p: Dictionary, forced := false) -> bool:
 			Sfx.play("shield")
 			msg("Blocked!", Color("9fe3ff"))
 		return true
+	if p.type == "fakebox":
+		zap_kart(k, p.get("owner"))
+		return true
 	if p.type == "slime":
 		if not k.puppet:
 			k.spin = 1.1
@@ -675,6 +683,27 @@ func hit_kart(k: Kart, p: Dictionary, forced := false) -> bool:
 		return true
 	splat_kart(k, p.owner, p.type, p.a)
 	return true
+
+const STUN_TIME := 3.0
+
+func zap_kart(k: Kart, by: Kart) -> void:
+	if not k.puppet:
+		k.stun = STUN_TIME
+		k.drift_dir = 0
+		k.drift_t = 0.0
+		k.drift_tier = 0
+	var p3 := Vector3(k.pos.x, k.z + 0.8, k.pos.y)
+	gore.sparkle(p3, 30, [Color("7fd6ff"), Color("fff6a0"), Color.WHITE])
+	var v := 1.0 if k.is_player else vol_at(k.pos)
+	if v > 0.05:
+		Sfx.play("zap", v)
+	if k.is_player:
+		fx.event("hit")
+		shake = 0.5
+		zap_flash = 1.0
+		msg("ZAPPED! " + ("That was your own Zap Box!" if by == k else "It was a fake item box!"), Color("7fd6ff"), 3.0)
+	elif by and by.is_player:
+		msg(k.sp.name + " got zapped!", Color("7fd6ff"))
 
 func splat_kart(k: Kart, by: Kart, type: String, dir_a: float) -> void:
 	if not k.puppet or k.ko <= 0.0:
@@ -739,7 +768,7 @@ func _ai_items(k: Kart, dt: float) -> void:
 			ad = -1 if k.rank == 0 else 1
 		elif it == "saw":
 			ad = 1 if near.call(1.0, 22.0) else (-1 if near.call(-1.0, 15.0) else 1)
-		elif it == "mine" or it == "slime":
+		elif it == "mine" or it == "slime" or it == "fakebox":
 			ad = -1 if near.call(-1.0, 11.0) else (1 if near.call(1.0, 10.0) else -1)
 		use_item(k, ad)
 
@@ -856,6 +885,14 @@ func _process(dt: float) -> void:
 	msgs = msgs.filter(func(m): return m.t > 0.0)
 	shake = maxf(0.0, shake - dt * 1.4)
 	hit_flash = maxf(0.0, hit_flash - dt * 1.8)
+	zap_flash = maxf(0.0, zap_flash - dt * 1.5)
+	# electric sparks crackle around shocked karts
+	for k in racers:
+		if k.stun > 0.0 and k.ko <= 0.0 and randf() < dt * 30.0:
+			var sp3 := Vector3(k.pos.x, k.z + 0.5, k.pos.y) + Vector3(randf_range(-0.8, 0.8), randf_range(0.0, 1.1), randf_range(-0.8, 0.8))
+			gore.spark(sp3, Color("7fd6ff") if randf() < 0.6 else Color("fff6a0"))
+	if player and player.stun > 0.0 and randf() < dt * 3.0:
+		Sfx.play("zap", 0.35)
 	fx.update(dt)
 	_follow_cam(dt)
 	Sfx.engine_update((state == "race" or state == "countdown") and player.ko <= 0.0, player.speed, player.boost > 0.0)
@@ -1003,6 +1040,13 @@ func _update_projectiles(dt: float) -> void:
 		node.rotation.y = atan2(-cos(p.a), -sin(p.a))
 		if p.type == "saw":
 			node.get_child(0).rotation.y += dt * 25.0
+		elif p.type == "fakebox":
+			# spins the opposite way to real boxes, same colour cycling
+			var bx: MeshInstance3D = node.get_child(0).get_node("Box")
+			node.get_child(0).rotation.y = -node.rotation.y
+			bx.rotation = Vector3(-(t * 0.9 + 1.7), -t * 1.3, 0)
+			bx.position.y = 1.0 + sin(t * 3.0) * 0.15
+			bx.material_override.set_shader_parameter("albedo", Color.from_hsv(fmod(t * 0.25 + 0.3, 1.0), 0.55, 1.0))
 		if p.life <= 0.0:
 			if not p.hit and (p.type == "rocket" or p.type == "saw"):
 				gore.explosion(Vector3(p.pos.x, p.y, p.pos.y), 20 if p.type == "rocket" else 8)
