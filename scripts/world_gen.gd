@@ -978,6 +978,9 @@ func _basis_along(t: Vector2) -> Basis:
 	return Basis(x, Vector3.UP, x.cross(Vector3.UP))
 
 func _build_fences() -> void:
+	var style: String = theme.get("wall", "picket")
+	# for the non-picket walls: the fence line on each side, as [pos, basis] (null = gap)
+	var path := [[], []]
 	var pickets: Array[Transform3D] = []
 	var tips: Array[Transform3D] = []
 	var posts: Array[Transform3D] = []
@@ -987,11 +990,13 @@ func _build_fences() -> void:
 		for sd: float in [-1.0, 1.0]:
 			var side := 1 if sd > 0.0 else 0
 			if open_side[i * 2 + side] == 1:
+				path[side].append(null)
 				continue
 			var nrm := Vector2(-T[i].y, T[i].x) * sd
 			var fw := fence_w[i * 2 + side]
 			var q := P[i] + nrm * (fw + xw[i])
 			if _in_other_road(q, i):
+				path[side].append(null)
 				continue
 			var gy := _fence_ground(q, i, fw, sd)
 			var fw2 := fence_w[j * 2 + side]
@@ -1003,9 +1008,14 @@ func _build_fences() -> void:
 			for st in steps:
 				var qq := q.lerp(q2, float(st) / steps)
 				var gq := lerpf(gy, _fence_ground(q2, j, fw2, sd), float(st) / steps)
+				if style != "picket":
+					path[side].append([Vector3(qq.x, gq, qq.y), bas])
+					continue
 				var hh := 0.95 + rng.randf() * 0.08
 				pickets.append(Transform3D(Basis(bas.x, bas.y * hh, bas.z), Vector3(qq.x, gq + hh * 0.5, qq.y)))
 				tips.append(Transform3D(bas, Vector3(qq.x, gq + hh + 0.09, qq.y)))
+			if style != "picket":
+				continue
 			if i % 12 == 0:
 				posts.append(Transform3D(bas, Vector3(q.x, gy + 0.68, q.y)))
 			if open_side[j * 2 + side] == 0 and not _in_other_road(q2, j):
@@ -1016,6 +1026,9 @@ func _build_fences() -> void:
 				var gm := (gy + _fence_ground(q2, j, fw2)) * 0.5
 				for ry: float in [0.28, 0.72]:
 					rails.append(Transform3D(rb, Vector3(mid.x, gm + ry, mid.y)))
+	if style != "picket":
+		_build_wall(style, path)
+		return
 	var pm := BoxMesh.new()
 	pm.size = Vector3(0.24, 1.0, 0.07)
 	var tm := PrismMesh.new()
@@ -1028,6 +1041,143 @@ func _build_fences() -> void:
 	_multimesh(tm, tips, toon(_c("fence").lightened(0.12), false, 0.02), "FenceTips")
 	_multimesh(postm, posts, toon(_c("post"), false, 0.025), "FencePosts")
 	_multimesh(railm, rails, toon(_c("fence").lerp(_c("post"), 0.45)), "FenceRails")
+
+## Themed barriers along the fence line (Meadow Loop keeps its picket fence).
+func _build_wall(style: String, path: Array) -> void:
+	var spacing: float = {"candy": 1.25, "snow": 0.92, "tyres": 0.9}[style]
+	var units := []          # [pos, basis, index along the wall]
+	var links := []          # consecutive fence points to join with rails: [a, b]
+	for side in 2:
+		var pts: Array = path[side]
+		var acc := spacing
+		var n := 0
+		var prev = null
+		for e in pts:
+			if e == null:
+				prev = null
+				acc = spacing
+				continue
+			if prev != null:
+				acc += (e[0] as Vector3).distance_to(prev[0])
+				links.append([prev[0], e[0]])
+			if acc >= spacing:
+				acc = 0.0
+				units.append([e[0], e[1], n])
+				n += 1
+			prev = e
+	match style:
+		"candy":
+			# candy-cane poles: red/white bands, a gumdrop on top, frosting ropes between
+			var red: Array[Transform3D] = []
+			var white: Array[Transform3D] = []
+			var drops := [[] as Array[Transform3D], [] as Array[Transform3D], [] as Array[Transform3D]]
+			for u in units:
+				var p0: Vector3 = u[0]
+				white.append(Transform3D(Basis(), p0 + Vector3(0, 0.54, 0)))
+				for b in 2:
+					red.append(Transform3D(Basis(), p0 + Vector3(0, 0.3 + b * 0.5, 0)))
+				drops[int(u[2]) % 3].append(Transform3D(Basis().scaled(Vector3(1, 0.8, 1)), p0 + Vector3(0, 1.18, 0)))
+			var pole := CylinderMesh.new()
+			pole.top_radius = 0.12
+			pole.bottom_radius = 0.12
+			pole.height = 1.08
+			pole.radial_segments = 8
+			pole.rings = 0
+			pole.cap_bottom = false
+			var band := CylinderMesh.new()
+			band.top_radius = 0.13
+			band.bottom_radius = 0.13
+			band.height = 0.24
+			band.radial_segments = 8
+			band.rings = 0
+			band.cap_top = false
+			band.cap_bottom = false
+			_multimesh(pole, white, toon(Color("fff6fa"), false, 0.02), "WallCaneWhite")
+			_multimesh(band, red, toon(Color("ff3f6c")), "WallCaneRed")
+			var gm := SphereMesh.new()
+			gm.radius = 0.2
+			gm.height = 0.34
+			gm.radial_segments = 8
+			gm.rings = 4
+			for c in 3:
+				_multimesh(gm, drops[c], toon([Color("7fe0b0"), Color("ffd23f"), Color("b48cff")][c], false, 0.02), "WallGumdrops%d" % c)
+			var hi: Array[Transform3D] = []
+			var lo: Array[Transform3D] = []
+			for l in links:
+				var a: Vector3 = l[0]
+				var b: Vector3 = l[1]
+				var d := b - a
+				if d.length() < 0.01:
+					continue
+				var bx := d.normalized()
+				var by := Vector3.UP.cross(bx).normalized() if absf(bx.y) < 0.99 else Vector3.FORWARD
+				var bas := Basis(by, bx * (d.length() + 0.04), bx.cross(by).normalized())
+				var mid := (a + b) * 0.5
+				hi.append(Transform3D(bas, mid + Vector3(0, 0.92, 0)))
+				lo.append(Transform3D(bas, mid + Vector3(0, 0.48, 0)))
+			var rm := CylinderMesh.new()
+			rm.top_radius = 0.085
+			rm.bottom_radius = 0.085
+			rm.height = 1.0
+			rm.radial_segments = 5
+			rm.rings = 0
+			rm.cap_top = false
+			rm.cap_bottom = false
+			# no outline: on a rope this thin the ink would swallow the colour
+			_multimesh(rm, hi, toon(Color("fffaf2")), "WallFrostingHi")
+			_multimesh(rm, lo, toon(Color("ff8fc6")), "WallFrostingLo")
+		"snow":
+			# packed snow blocks and ice blocks, with a cap of fresh snow
+			var snow: Array[Transform3D] = []
+			var ice: Array[Transform3D] = []
+			var caps: Array[Transform3D] = []
+			for u in units:
+				var p0: Vector3 = u[0]
+				var bas: Basis = u[1]
+				var h := 0.72 + rng.randf() * 0.16
+				var yaw := Basis(Vector3.UP, rng.randf_range(-0.06, 0.06)) * bas
+				var is_ice := (int(u[2]) * 7 + int(u[2]) / 3) % 5 == 0
+				(ice if is_ice else snow).append(Transform3D(yaw.scaled(Vector3(1, h, 1)), p0 + Vector3(0, h * 0.5, 0)))
+				caps.append(Transform3D(yaw, p0 + Vector3(0, h + 0.05, 0)))
+			var bm := BoxMesh.new()
+			bm.size = Vector3(0.9, 1.0, 0.72)
+			var capm := BoxMesh.new()
+			capm.size = Vector3(0.98, 0.13, 0.82)
+			_multimesh(bm, snow, toon(Color("eef4ff"), false, 0.02), "WallSnow")
+			_multimesh(bm, ice, toon(Color("9fd8f5"), false, 0.02), "WallIce")
+			_multimesh(capm, caps, toon(Color("ffffff"), false, 0.015), "WallSnowCaps")
+		"tyres":
+			# trackside tyre stacks, red/white with the odd blue one
+			var cols := [[] as Array[Transform3D], [] as Array[Transform3D], [] as Array[Transform3D]]
+			var holes: Array[Transform3D] = []
+			for u in units:
+				var p0: Vector3 = u[0]
+				var n := int(u[2])
+				var c := 2 if n % 9 == 4 else n % 2
+				for t in 3:
+					var off := Vector3(rng.randf_range(-0.03, 0.03), 0.12 + t * 0.27, rng.randf_range(-0.03, 0.03))
+					cols[c].append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU), p0 + off))
+					if t == 2:
+						holes.append(Transform3D(Basis(), p0 + off + Vector3(0, 0.126, 0)))
+			# a fat, short cylinder reads as a tyre once it has the ink outline
+			var tm := CylinderMesh.new()
+			tm.top_radius = 0.36
+			tm.bottom_radius = 0.27
+			tm.height = 0.25
+			tm.radial_segments = 8
+			tm.rings = 0
+			tm.cap_bottom = false
+			_multimesh(tm, cols[0], toon(Color("e8384f"), false, 0.02), "WallTyresRed")
+			_multimesh(tm, cols[1], toon(Color("f4f1ea"), false, 0.02), "WallTyresWhite")
+			_multimesh(tm, cols[2], toon(Color("3c8ce7"), false, 0.02), "WallTyresBlue")
+			var hm := CylinderMesh.new()
+			hm.top_radius = 0.17
+			hm.bottom_radius = 0.17
+			hm.height = 0.01
+			hm.radial_segments = 8
+			hm.rings = 0
+			hm.cap_bottom = false
+			_multimesh(hm, holes, toon(Color("26202a")), "WallTyreHoles")
 
 ## Ground height under a fence: road level for tight fences, terrain for wide ones.
 func _fence_ground(q: Vector2, i: int, fw: float, sd := 0.0) -> float:
