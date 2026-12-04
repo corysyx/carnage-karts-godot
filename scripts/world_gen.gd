@@ -97,6 +97,7 @@ func build(th: Dictionary) -> void:
 	_gen_runoff()
 	_build_hgrid()
 	_place_runoff_rocks()
+	_compute_sign_spots()
 	_place_trees()
 	_build_terrain()
 	_build_road()
@@ -1375,6 +1376,46 @@ func _build_water() -> void:
 	add_child(w)
 
 # ------------------------------------------------------------------ trees
+## Where the corner signs stand (trees and bushes keep clear of them).
+var sign_spots: Array[Vector2] = []
+
+func _compute_sign_spots() -> void:
+	sign_spots.clear()
+	for k in range(24, N - 24):
+		if k % 12 != 0:
+			continue
+		var tk := T[(k - 10 + N) % N].angle_to(T[(k + 10) % N])
+		if absf(tk) <= 0.3:
+			continue
+		var sd := -signf(tk)
+		var side := 1 if sd > 0.0 else 0
+		var nrm := Vector2(-T[k].y, T[k].x)
+		sign_spots.append(P[k] + nrm * sd * (fence_w[k * 2 + side] + xw[k] + 1.1))
+
+func _near_sign(p: Vector2, r: float) -> bool:
+	for q in sign_spots:
+		if q.distance_squared_to(p) < r * r:
+			return true
+	return false
+
+## One thick "<" chevron, pointing towards -x, facing +z (both sides drawn).
+func _chevron_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var to := Vector3(-0.22, 0, 0)     # tip, outer edge
+	var ti := Vector3(0.0, 0, 0)       # tip, inner edge
+	var uo := Vector3(0.1, 0.3, 0)
+	var ui := Vector3(0.3, 0.3, 0)
+	var lo := Vector3(0.1, -0.3, 0)
+	var li := Vector3(0.3, -0.3, 0)
+	for tri in [[to, uo, ui], [to, ui, ti], [to, ti, li], [to, li, lo]]:
+		for face in [1.0, -1.0]:
+			st.set_normal(Vector3(0, 0, face))
+			var order: Array = tri if face > 0.0 else [tri[0], tri[2], tri[1]]
+			for v: Vector3 in order:
+				st.add_vertex(v + Vector3(0, 0, 0.004 * face))
+	return st.commit()
+
 ## Roadside dressing that flicks past and sells the speed: chevron signs on
 ## the outside of corners, cones at the apex, banners along the straights.
 func _build_roadside() -> void:
@@ -1387,6 +1428,8 @@ func _build_roadside() -> void:
 	var boards: Array[Transform3D] = []
 	var bars: Array[Transform3D] = []
 	var sposts: Array[Transform3D] = []
+	var rings2: Array[Transform3D] = []
+	var lolli: bool = theme.get("wall", "") == "candy"
 	var cones: Array[Transform3D] = []
 	var rings: Array[Transform3D] = []
 	var banner_xf: Array[Transform3D] = []
@@ -1405,24 +1448,33 @@ func _build_roadside() -> void:
 			var sd := -signf(tk)
 			var side := 1 if sd > 0.0 else 0
 			var fwk := fence_w[k * 2 + side]
-			# on a wide run-off the sign stands at the edge of the verge (and is solid)
-			var q := P[k] + nrm * sd * ((FENCE - 0.2 if fwk <= FENCE + 0.5 else 8.6) + xw[k])
-			if fwk > FENCE + 0.5:
-				_add_obstacle(q, 0.3)
-			h = road_y(k, sd * 99.0)
+			# always behind the wall, raised so it shows over the top of it
+			var q := P[k] + nrm * sd * (fwk + xw[k] + 1.1)
+			var hf := _fence_ground(q, k, fwk, sd)
+			var hg := terrain_h(q.x, q.y)
+			h = maxf(hf, hg)
 			if open_side[k * 2 + side] == 0 and not _in_other_road(q, k):
 				var x := Vector3(nrm.x, 0, nrm.y) * sd
 				var zf := -Vector3(T[k].x, 0, T[k].y)
 				var b := Basis(x, Vector3.UP, zf).orthonormalized()
-				var c := Vector3(q.x, h + 1.15, q.y)
-				boards.append(Transform3D(b.scaled(Vector3(1.4, 0.7, 0.06)), c))
-				sposts.append(Transform3D(b.scaled(Vector3(0.1, 1.0, 0.1)), Vector3(q.x, h + 0.5, q.y)))
-				# two white arrows pointing into the corner (towards -x of the board)
-				for ox: float in [-0.3, 0.3]:
-					for sg: float in [-1.0, 1.0]:
-						var rb := b * Basis(Vector3(0, 0, 1), sg * 0.8)
-						var off := b * Vector3(ox + 0.07, sg * 0.12, 0.05)
-						bars.append(Transform3D(rb.scaled(Vector3(0.44, 0.13, 0.02)), c + off))
+				var top := h + (2.2 if lolli else 1.95)
+				var c := Vector3(q.x, top, q.y)
+				# post from the ground (which may be lower behind the wall) up to the sign
+				var plen := top - hg
+				sposts.append(Transform3D(b * Basis.from_scale(Vector3(0.12 if not lolli else 0.1, plen, 0.12 if not lolli else 0.1)), Vector3(q.x, hg + plen * 0.5, q.y)))
+				if lolli:
+					# a giant lollipop: pink disc, white middle, hot-pink arrows
+					var disc := b * Basis(Vector3.RIGHT, PI / 2)
+					# (sizes are in the sign's own axes: disc thickness is its local y)
+					boards.append(Transform3D(disc * Basis.from_scale(Vector3(1.5, 0.12, 1.5)), c))
+					rings2.append(Transform3D(disc * Basis.from_scale(Vector3(1.12, 0.14, 1.12)), c + b * Vector3(0, 0, 0.012)))
+					for ox: float in [-0.2, 0.2]:
+						bars.append(Transform3D(b * Basis.from_scale(Vector3(0.75, 0.75, 1.0)), c + b * Vector3(ox, 0, 0.09)))
+				else:
+					boards.append(Transform3D(b * Basis.from_scale(Vector3(1.9, 0.95, 0.07)), c))
+					# three bold white chevrons pointing into the corner (-x of the board)
+					for ox: float in [-0.55, 0.0, 0.55]:
+						bars.append(Transform3D(b, c + b * Vector3(ox, 0, 0.045)))
 		if absf(tk) > 0.5 and absf(tk) >= absf(turn[(k - 1 + N) % N]) and absf(tk) >= absf(turn[(k + 1) % N]) and k - apex_done > 40:
 			# cones on the inside of the apex
 			apex_done = k
@@ -1458,9 +1510,28 @@ func _build_roadside() -> void:
 	var cube := BoxMesh.new()
 	var ink := Color("2a1830")
 	if not boards.is_empty():
-		_multimesh(cube, boards, toon(Color("ff3355"), true, 0.0), "ChevronBoards")
-		_multimesh(cube, bars, toon(Color("fffdf5"), true, 0.0), "Chevrons")
-		_multimesh(cube, sposts, toon(Color("8a8496"), true, 0.02), "SignPosts")
+		var chev := _chevron_mesh()
+		if lolli:
+			var dm := CylinderMesh.new()
+			dm.top_radius = 0.5
+			dm.bottom_radius = 0.5
+			dm.height = 1.0
+			dm.radial_segments = 16
+			dm.rings = 0
+			var stick := CylinderMesh.new()
+			stick.top_radius = 0.5
+			stick.bottom_radius = 0.5
+			stick.height = 1.0
+			stick.radial_segments = 6
+			stick.rings = 0
+			_multimesh(dm, boards, toon(Color("ff4fa0"), false), "LollipopSigns")
+			_multimesh(dm, rings2, toon(Color("fff7fb")), "LollipopCentres")
+			_multimesh(chev, bars, toon(Color("ff2f7a")), "Chevrons")
+			_multimesh(stick, sposts, toon(Color("fffaf4"), false, 0.02), "LollipopSticks")
+		else:
+			_multimesh(cube, boards, toon(Color("ff3355"), true), "ChevronBoards")
+			_multimesh(chev, bars, toon(Color("fffdf5")), "Chevrons")
+			_multimesh(cube, sposts, toon(Color("8a8496"), true, 0.02), "SignPosts")
 	if not cones.is_empty():
 		var cone := CylinderMesh.new()
 		cone.top_radius = 0.04
@@ -1626,6 +1697,8 @@ func _place_trees() -> void:
 				continue
 		var nr := nearest_global(Vector2(x, z), WALL_OUT + XW_MAX + (1.6 if not lay.is_empty() else 3.0))
 		if nr.x >= 0 and lat_n(int(nr.x), nr.y) < WALL_OUT + (1.6 if not lay.is_empty() else 3.0):
+			continue
+		if _near_sign(Vector2(x, z), 3.2):
 			continue
 		var h := terrain_h(x, z)
 		if h < WATER + 0.6 or h > rock_h + 4.0:

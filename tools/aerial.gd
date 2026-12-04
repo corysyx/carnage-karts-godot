@@ -60,6 +60,16 @@ func _init() -> void:
 					bb = absf(w.bank[k])
 					base = k
 			side_off = 0.0; look_side = 0.0; back = 34
+		if at == -6:
+			# a corner sign standing on a wide run-off verge
+			for k in range(0, w.N, 12):
+				var tk: float = w.T[(k - 10 + w.N) % w.N].angle_to(w.T[(k + 10) % w.N])
+				if absf(tk) > 0.3:
+					var sd := -signf(tk)
+					if w.fence_w[k * 2 + (1 if sd > 0.0 else 0)] > WorldGen.FENCE + 0.5:
+						base = k
+						break
+			side_off = 0.0; look_side = 0.0; back = 22
 		var k0 := (base - back + w.N) % w.N
 		var n0 := Vector2(-w.T[k0].y, w.T[k0].x)
 		var p0 := w.P[k0] + n0 * side_off
