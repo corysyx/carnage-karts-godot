@@ -206,13 +206,14 @@ func _gen_banks() -> void:
 	want.resize(N)
 	want.fill(0.0)
 	# find each bend: a run of samples turning the same way
+	var bt: float = theme.get("bank_turn", 0.3)      # how sharp a bend must be to get banked
 	var k := 0
 	while k < N:
-		if absf(turn[k]) > 0.3:
+		if absf(turn[k]) > bt:
 			var sg := signf(turn[k])
 			var e := k
 			var peak := 0.0
-			while e < N and absf(turn[e]) > 0.22 and signf(turn[e]) == sg:
+			while e < N and absf(turn[e]) > bt * 0.73 and signf(turn[e]) == sg:
 				peak = maxf(peak, absf(turn[e]))
 				e += 1
 			var near_start := mini(k, N - k) < 60 or mini(e, N - e) < 60
@@ -223,7 +224,7 @@ func _gen_banks() -> void:
 					lake = true
 					break
 			if e - k >= 16 and not near_start and not lake and r2.randf() < 0.55:
-				var amt := clampf(peak * 0.28, 0.09, BANK_MAX)
+				var amt := clampf(peak * 0.28 * (0.3 / bt), 0.09, BANK_MAX)
 				for q in range(k - 10, e + 10):
 					# positive turn bends towards +lat, so the outside is -lat:
 					# raise it by sloping the road down towards +lat
@@ -232,14 +233,15 @@ func _gen_banks() -> void:
 			k = e
 		k += 1
 	# ease in and out along the track
+	var ease: int = theme.get("bank_ease", 12)
 	for _p in 4:
 		var o := PackedFloat32Array()
 		o.resize(N)
 		for q in N:
 			var acc := 0.0
-			for d in range(-12, 13):
+			for d in range(-ease, ease + 1):
 				acc += want[(q + d + N) % N]
-			o[q] = acc / 25.0
+			o[q] = acc / float(2 * ease + 1)
 		want = o
 	for q in range(-50, 51):
 		want[(q + N) % N] = 0.0
@@ -297,6 +299,9 @@ func _gen_track() -> void:
 	var n_cp: int = theme.get("cps", 14)
 	var size: float = theme.get("size", 108.0)
 	var wob: float = theme.get("wobble", 0.35)
+	var hairpins: float = theme.get("hairpins", 0.18)
+	var min_r: float = theme.get("min_r", 12.0)
+	var smooth_passes: int = theme.get("smooth", 3)
 	var good := PackedVector2Array()
 	var best_score := -INF
 	for attempt in 60:
@@ -306,19 +311,19 @@ func _gen_track() -> void:
 		for i in n_cp:
 			var ang := (float(i) + rng.randf_range(-0.3, 0.3)) / n_cp * TAU
 			var r := size * rng.randf_range(1.0 - wob, 1.0 + wob * 0.5)
-			if rng.randf() < 0.18:
+			if rng.randf() < hairpins:
 				r *= 0.6          # occasional dent makes a proper hairpin
 			cps.append(Vector2(cos(ang) * r * sx, sin(ang) * r * sz))
 		var pts := _spline_loop(cps)
-		pts = _smooth_loop(pts, 8, 3)
+		pts = _smooth_loop(pts, 8, smooth_passes)
 		var rmin := _min_radius(pts)
 		var gap := _min_gap(pts)
 		var length := pts.size() * SPACING
-		var score := minf(rmin - 12.0, (gap - 20.0) * 0.5) - absf(length - 780.0) * 0.01
+		var score := minf(rmin - min_r, (gap - 20.0) * 0.5) - absf(length - 780.0) * 0.01
 		if score > best_score:
 			best_score = score
 			good = pts
-		if rmin >= 12.0 and gap >= 20.0 and length > 650.0 and length < 950.0:
+		if rmin >= min_r and gap >= 20.0 and length > 650.0 and length < 950.0:
 			break
 	# start/finish goes in the middle of the straightest stretch
 	var n := good.size()
@@ -355,9 +360,10 @@ func _gen_track() -> void:
 	th.resize(N)
 	for k in N:
 		th[k] = _noise_h(P[k].x, P[k].y)
-	th = _smooth(th, 22, 5)
+	var hills: float = theme.get("road_hills", 0.85)
+	th = _smooth(th, 22, 5 if hills > 0.7 else 8)
 	for k in N:
-		th[k] = maxf(th[k] * 0.85, WATER + 1.0)
+		th[k] = maxf(th[k] * hills, WATER + 1.0)
 	th = _smooth(th, 10, 3)
 	var top := 0.0
 	for k in N:

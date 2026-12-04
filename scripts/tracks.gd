@@ -16,7 +16,8 @@ const THEMES := [
 	},
 	{
 		"name": "Candy Canyon", "wall": "candy", "road": "candy", "blurb": "Sugar-pink cliffs and lollipop forests. Sticky.",
-		"seed": 777123, "h_off": 0.36, "h_scale": 82.0, "radius": [38.0, 18.0], "size": 112.0, "wobble": 0.42, "cps": 16,
+		"seed": 777123, "h_off": 0.36, "h_scale": 64.0, "radius": [38.0, 18.0], "size": 112.0, "wobble": 0.4, "cps": 13,
+		"road_hills": 0.62, "hairpins": 0.12, "min_r": 18.0, "smooth": 4, "bank_ease": 22, "bank_turn": 0.17,
 		"grass_a": "ffb3d6", "grass_b": "ffd3ea", "sand": "fff0c8", "rock": "c590e8", "snow": "ffffff",
 		"water": "8fe8ff", "verge": "ffc6e2", "far": "ffc0de", "asphalt": "6e3b2c",
 		"hills": ["d6a0f0", "ff9fcf"], "fence": "fff0f6", "post": "ff6fa8",
