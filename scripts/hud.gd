@@ -1176,9 +1176,11 @@ func _draw() -> void:
 		T("GO!", CX, 105, 44 + (1.0 - race.go_t) * 20.0, HORIZONTAL_ALIGNMENT_CENTER, Color("7be05a"))
 	if P.ko > 0.0 and not P.drown and race.gore_level > 0:
 		T("SPLAT!", CX, 110, 30, HORIZONTAL_ALIGNMENT_CENTER, Color("ff5a6e"))
+	# while the big GO! is up, messages sit below it, then glide back up as it fades
+	var my := 78.0 + 62.0 * clampf(race.go_t * 2.5, 0.0, 1.0)
 	for i in race.msgs.size():
 		var m: Dictionary = race.msgs[i]
-		T(m.text, CX, 78 + i * 13, 9.5, HORIZONTAL_ALIGNMENT_CENTER, Color(m.col, clampf(m.t * 2.0, 0.0, 1.0)))
+		T(m.text, CX, my + i * 13, 9.5, HORIZONTAL_ALIGNMENT_CENTER, Color(m.col, clampf(m.t * 2.0, 0.0, 1.0)))
 	if race.state == "race" and P.ko <= 0.0 and P.speed > 2.5:
 		var tg: Vector2 = race.world.T[P.seg]
 		if P.forward().dot(tg) < -0.4 and int(race.t * 3.0) % 2 == 0:
