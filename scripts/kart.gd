@@ -258,6 +258,10 @@ func step(dt: float, inp: Dictionary) -> void:
 	# faster classes steer a touch sharper so corners stay makeable
 	var hmul := 1.0 + (smul - 1.0) * 0.55
 	var turn := 2.3 * float(sp.hdl) * hmul * clampf(speed / 6.25, -1.0, 1.0) * (1.0 if on_ground else 0.4)
+	# banked corner: turning into the bank grips better (up to about +30%)
+	var bk: float = world.bank_at(seg) if on_ground else 0.0
+	var bank_grip := 1.0 + 1.6 * absf(bk) if bk * st < 0.0 or bk * float(drift_dir) < 0.0 else 1.0
+	turn *= bank_grip
 	_drift(dt, inp, thr, st_raw if is_player else st, surf)
 	if drift_dir != 0:
 		# Locked into the drift: the stick only tightens (into the turn) or
@@ -269,7 +273,7 @@ func step(dt: float, inp: Dictionary) -> void:
 		e *= e * (2.0 - e)
 		var into := st * float(drift_dir)
 		var tight := lerpf(0.3, 0.98, (into + 1.0) * 0.5)
-		var drift_rate := float(drift_dir) * 2.3 * float(sp.hdl) * hmul * tight
+		var drift_rate := float(drift_dir) * 2.3 * float(sp.hdl) * hmul * tight * bank_grip
 		a += lerpf(st * turn, drift_rate, e) * dt
 		# the back end swings out: a little sideways slide to the outside
 		var outside := Vector2(sin(a), -cos(a)) * float(drift_dir)

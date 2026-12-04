@@ -52,6 +52,14 @@ func _init() -> void:
 			# the last uphill dash panel, seen from down the hill
 			base = int(w.pads[w.pads.size() - 1].x)
 			side_off = 0.0; look_side = 0.0; back = 22
+		if at == -5:
+			# the most steeply banked corner, seen on the way in
+			var bb := 0.0
+			for k in w.N:
+				if absf(w.bank[k]) > bb:
+					bb = absf(w.bank[k])
+					base = k
+			side_off = 0.0; look_side = 0.0; back = 34
 		var k0 := (base - back + w.N) % w.N
 		var n0 := Vector2(-w.T[k0].y, w.T[k0].x)
 		var p0 := w.P[k0] + n0 * side_off

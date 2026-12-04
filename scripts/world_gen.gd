@@ -93,6 +93,7 @@ func build(th: Dictionary) -> void:
 	_build_field()
 	_gen_widths()
 	_gen_open_sides()
+	_gen_banks()
 	_gen_runoff()
 	_build_hgrid()
 	_place_runoff_rocks()
@@ -113,13 +114,15 @@ func build(th: Dictionary) -> void:
 		var spread := 1.0 + xw[k] / (HALF - KERB)
 		for off: float in [-3.4, -1.1, 1.1, 3.4]:
 			var q := P[k] + nrm * off * spread
-			box_spots.append(Vector3(q.x, TH[k], q.y))
+			box_spots.append(Vector3(q.x, road_y(k, off * spread), q.y))
 
 # ------------------------------------------------------------------ wide sections
 ## Extra half-width per sample (0 on normal road). Everything beside the road
 ## (kerb, verge, fence, run-off) is measured from the widened edge.
 var xw := PackedFloat32Array()
-const XW_MAX := 2.6
+const BASE_XW := 1.5          # every road is this much wider each side than HALF
+const WIDE_MAX := 2.6         # extra on the extra-wide stretches
+const XW_MAX := BASE_XW + WIDE_MAX
 
 func half_ex(idx: int) -> float:
 	return xw[idx] if not xw.is_empty() else 0.0
@@ -141,7 +144,7 @@ func _gen_widths() -> void:
 		var bad := false
 		for sd: float in [-1.0, 1.0]:
 			for d: float in [8.0, 11.0, 14.0]:
-				var ng := nearest_global(P[k] + nrm * sd * d, 6.0)
+				var ng := nearest_global(P[k] + nrm * sd * (d + BASE_XW), 6.0)
 				if ng.x >= 0:
 					var gap := absi(int(ng.x) - k)
 					if mini(gap, N - gap) > 40:
@@ -157,7 +160,7 @@ func _gen_widths() -> void:
 	while k0 < N - 160:
 		var ln := r2.randi_range(110, 190)
 		if r2.randf() < 0.4 and made < 3:
-			var w := r2.randf_range(1.8, XW_MAX)
+			var w := r2.randf_range(1.8, WIDE_MAX)
 			for k in range(k0, mini(k0 + ln, N - 90)):
 				if tight[k] == 0:
 					want[k] = w
@@ -178,7 +181,83 @@ func _gen_widths() -> void:
 	for k in N:
 		xw[k] = want[k] if tight[k] == 0 else 0.0
 	for k in range(-50, 51):
-		xw[(k + N) % N] = 0.0          # start/finish stays normal width
+		xw[(k + N) % N] = 0.0          # start/finish: no extra-wide stretch
+	for k in N:
+		xw[k] += BASE_XW
+
+# ------------------------------------------------------------------ banked turns
+## Cross slope per sample: road height = TH + bank * lateral (clamped at the
+## road edge, so the verge and grass stay level with the edge).
+var bank := PackedFloat32Array()
+var banked_corners := 0
+const BANK_MAX := 0.19         # about 11 degrees
+
+func _gen_banks() -> void:
+	bank.resize(N)
+	bank.fill(0.0)
+	var r2 := RandomNumberGenerator.new()
+	r2.seed = seed_v * 71 + 5
+	var turn := PackedFloat32Array()
+	turn.resize(N)
+	for k in N:
+		turn[k] = T[(k - 10 + N) % N].angle_to(T[(k + 10) % N])
+	var want := PackedFloat32Array()
+	want.resize(N)
+	want.fill(0.0)
+	# find each bend: a run of samples turning the same way
+	var k := 0
+	while k < N:
+		if absf(turn[k]) > 0.3:
+			var sg := signf(turn[k])
+			var e := k
+			var peak := 0.0
+			while e < N and absf(turn[e]) > 0.22 and signf(turn[e]) == sg:
+				peak = maxf(peak, absf(turn[e]))
+				e += 1
+			var near_start := mini(k, N - k) < 60 or mini(e, N - e) < 60
+			var lake := false
+			for q in range(k, e):
+				# outside of the bend beside open water: leave it flat
+				if open_side[q * 2 + (0 if sg > 0.0 else 1)] == 1:
+					lake = true
+					break
+			if e - k >= 16 and not near_start and not lake and r2.randf() < 0.55:
+				var amt := clampf(peak * 0.28, 0.09, BANK_MAX)
+				for q in range(k - 10, e + 10):
+					# positive turn bends towards +lat, so the outside is -lat:
+					# raise it by sloping the road down towards +lat
+					want[(q + N) % N] = -sg * amt
+				banked_corners += 1
+			k = e
+		k += 1
+	# ease in and out along the track
+	for _p in 4:
+		var o := PackedFloat32Array()
+		o.resize(N)
+		for q in N:
+			var acc := 0.0
+			for d in range(-12, 13):
+				acc += want[(q + d + N) % N]
+			o[q] = acc / 25.0
+		want = o
+	for q in range(-50, 51):
+		want[(q + N) % N] = 0.0
+	bank = want
+
+## Height added by the bank at this lateral offset (flat beyond the road edge).
+func bank_off(idx: int, lat: float) -> float:
+	if bank.is_empty():
+		return 0.0
+	var e := HALF + half_ex(idx)
+	return bank[idx] * clampf(lat, -e, e)
+
+## Road surface height at a sample and lateral offset.
+func road_y(idx: int, lat: float) -> float:
+	return TH[idx] + bank_off(idx, lat)
+
+## Bank slope at a sample (for kart grip).
+func bank_at(idx: int) -> float:
+	return bank[idx] if not bank.is_empty() else 0.0
 
 func base_h(x: float, z: float) -> float:
 	if not f_road.is_empty():
@@ -662,7 +741,7 @@ func ground(p: Vector2, nr: Vector3) -> Vector2:
 	var idx := int(nr.x)
 	var lat := lat_n(idx, nr.y)
 	if lat <= WALL_IN or (lat <= WALL_OUT and not is_open(idx, nr.y)):
-		var h := road_h(idx, nr.z)
+		var h := road_h(idx, nr.z) + bank_off(idx, nr.y)
 		if lat <= HALF - KERB:
 			return Vector2(h, 1)
 		if lat <= HALF:
@@ -681,7 +760,7 @@ func _terrain_vertex_h(x: float, z: float) -> float:
 		return h
 	var idx := int(nr.x)
 	var lat := lat_n(idx, nr.y)
-	var t0 := road_h(idx, nr.z) - 0.25
+	var t0 := road_h(idx, nr.z) - 0.25 + bank_off(idx, nr.y)
 	if lat <= WALL_IN:
 		return t0
 	if is_open(idx, nr.y):
@@ -845,12 +924,16 @@ func _build_road() -> void:
 				var b := P[i] + na * (o1 + xi) * sd
 				var cc := P[j] + nb * (o1 + xj) * sd
 				var d := P[j] + nb * (o0 + (xj if o0 > 0.0 else 0.0)) * sd
-				_quad_up(st, Vector3(a.x, TH[i] + y0, a.y), Vector3(b.x, TH[i] + y1, b.y),
-					Vector3(cc.x, TH[j] + y1, cc.y), Vector3(d.x, TH[j] + y0, d.y), c)
+				var l0i := (o0 + (xi if o0 > 0.0 else 0.0)) * sd
+				var l1i := (o1 + xi) * sd
+				var l0j := (o0 + (xj if o0 > 0.0 else 0.0)) * sd
+				var l1j := (o1 + xj) * sd
+				_quad_up(st, Vector3(a.x, road_y(i, l0i) + y0, a.y), Vector3(b.x, road_y(i, l1i) + y1, b.y),
+					Vector3(cc.x, road_y(j, l1j) + y1, cc.y), Vector3(d.x, road_y(j, l0j) + y0, d.y), c)
 		# chequered start/finish line: 2 rows x 10 squares across the road
 		if i >= N - 2 or i < 2:
 			var row := 0 if i >= N - 2 else 1
-			var w := (HALF - KERB - 0.04) * 2.0
+			var w := (HALF - KERB - 0.04 + xw[i]) * 2.0
 			for col in 10:
 				var l0 := -w * 0.5 + w * col / 10.0
 				var l1 := -w * 0.5 + w * (col + 1) / 10.0
@@ -867,8 +950,8 @@ func _build_road() -> void:
 			var b2 := P[i] + na * 0.12
 			var c2 := P[j] + nb * 0.12
 			var d2 := P[j] + nb * -0.12
-			_quad_up(st, Vector3(a2.x, TH[i] + 0.02, a2.y), Vector3(b2.x, TH[i] + 0.02, b2.y),
-				Vector3(c2.x, TH[j] + 0.02, c2.y), Vector3(d2.x, TH[j] + 0.02, d2.y), yellow)
+			_quad_up(st, Vector3(a2.x, road_y(i, -0.12) + 0.02, a2.y), Vector3(b2.x, road_y(i, 0.12) + 0.02, b2.y),
+				Vector3(c2.x, road_y(j, 0.12) + 0.02, c2.y), Vector3(d2.x, road_y(j, -0.12) + 0.02, d2.y), yellow)
 	var mi := MeshInstance3D.new()
 	mi.mesh = st.commit()
 	mi.material_override = toon(Color.WHITE)
@@ -910,7 +993,7 @@ func _build_fences() -> void:
 			var q := P[i] + nrm * (fw + xw[i])
 			if _in_other_road(q, i):
 				continue
-			var gy := _fence_ground(q, i, fw)
+			var gy := _fence_ground(q, i, fw, sd)
 			var fw2 := fence_w[j * 2 + side]
 			var q2 := P[j] + Vector2(-T[j].y, T[j].x) * sd * (fw2 + xw[j])
 			var seg_dir := (q2 - q).normalized() if q2.distance_to(q) > 0.01 else T[i]
@@ -919,7 +1002,7 @@ func _build_fences() -> void:
 			var steps := maxi(1, int(q.distance_to(q2) / 0.5))
 			for st in steps:
 				var qq := q.lerp(q2, float(st) / steps)
-				var gq := lerpf(gy, _fence_ground(q2, j, fw2), float(st) / steps)
+				var gq := lerpf(gy, _fence_ground(q2, j, fw2, sd), float(st) / steps)
 				var hh := 0.95 + rng.randf() * 0.08
 				pickets.append(Transform3D(Basis(bas.x, bas.y * hh, bas.z), Vector3(qq.x, gq + hh * 0.5, qq.y)))
 				tips.append(Transform3D(bas, Vector3(qq.x, gq + hh + 0.09, qq.y)))
@@ -947,8 +1030,8 @@ func _build_fences() -> void:
 	_multimesh(railm, rails, toon(_c("fence").lerp(_c("post"), 0.45)), "FenceRails")
 
 ## Ground height under a fence: road level for tight fences, terrain for wide ones.
-func _fence_ground(q: Vector2, i: int, fw: float) -> float:
-	return TH[i] if fw <= FENCE + 0.5 else terrain_h(q.x, q.y)
+func _fence_ground(q: Vector2, i: int, fw: float, sd := 0.0) -> float:
+	return road_y(i, sd * 99.0) if fw <= FENCE + 0.5 else terrain_h(q.x, q.y)
 
 # ------------------------------------------------------------------ run-off
 ## Per sample and side: how far out the fence is. Tight sections keep it at
@@ -1176,6 +1259,7 @@ func _build_roadside() -> void:
 			var q := P[k] + nrm * sd * ((FENCE - 0.2 if fwk <= FENCE + 0.5 else 8.6) + xw[k])
 			if fwk > FENCE + 0.5:
 				_add_obstacle(q, 0.3)
+			h = road_y(k, sd * 99.0)
 			if open_side[k * 2 + side] == 0 and not _in_other_road(q, k):
 				var x := Vector3(nrm.x, 0, nrm.y) * sd
 				var zf := -Vector3(T[k].x, 0, T[k].y)
@@ -1200,8 +1284,9 @@ func _build_roadside() -> void:
 					var qc := P[kk] + nn * sd2 * (6.55 + xw[kk])
 					if _in_other_road(qc, kk):
 						continue
-					cones.append(Transform3D(Basis(), Vector3(qc.x, TH[kk] + 0.28, qc.y)))
-					rings.append(Transform3D(Basis(), Vector3(qc.x, TH[kk] + 0.3, qc.y)))
+					var hc := road_y(kk, sd2 * 99.0)
+					cones.append(Transform3D(Basis(), Vector3(qc.x, hc + 0.28, qc.y)))
+					rings.append(Transform3D(Basis(), Vector3(qc.x, hc + 0.3, qc.y)))
 		if absf(tk) < 0.08 and absf(turn[(k + 30) % N]) < 0.1 and absf(turn[(k - 30 + N) % N]) < 0.1 and k - last_banner > 150:
 			# banner behind the fence on a straight
 			var sd3 := banner_side
@@ -1214,7 +1299,7 @@ func _build_roadside() -> void:
 				var face := -Vector3(nrm.x, 0, nrm.y) * sd3     # towards the road
 				# text reads left-to-right for a racer looking at it from the road
 				var bb := Basis((-face).cross(Vector3.UP), Vector3.UP, face).orthonormalized()
-				var hb := h if fence_w[k * 2 + side3] <= FENCE + 0.5 else terrain_h(qb.x, qb.y)
+				var hb := road_y(k, sd3 * 99.0) if fence_w[k * 2 + side3] <= FENCE + 0.5 else terrain_h(qb.x, qb.y)
 				var bc := Vector3(qb.x, hb + 1.55, qb.y)
 				banner_xf.append(Transform3D(bb, bc))
 				for e: float in [-2.3, 2.3]:
@@ -1262,7 +1347,7 @@ func _build_roadside() -> void:
 ## Dash panels: Vector3(first sample, last sample, lateral centre).
 var pads: Array[Vector3] = []
 const PAD_HALF_LEN := 6        # samples either side of the centre (0.5 m each)
-const PAD_HALF_W := 2.3
+const PAD_HALF_W := 2.7
 var uphill_pads := 0
 
 ## Track samples where an uphill climb begins: the biggest few, spread out.
@@ -1330,10 +1415,8 @@ func _build_pads() -> void:
 			var pa1 := P[a] + na * PAD_HALF_W
 			var pb0 := P[b] - nb * PAD_HALF_W
 			var pb1 := P[b] + nb * PAD_HALF_W
-			var y0 := TH[a] + 0.03
-			var y1 := TH[b] + 0.03
-			var verts := [[Vector3(pa0.x, y0, pa0.y), Vector2(0, v0)], [Vector3(pa1.x, y0, pa1.y), Vector2(1, v0)],
-				[Vector3(pb1.x, y1, pb1.y), Vector2(1, v1)], [Vector3(pb0.x, y1, pb0.y), Vector2(0, v1)]]
+			var verts := [[Vector3(pa0.x, road_y(a, -PAD_HALF_W) + 0.03, pa0.y), Vector2(0, v0)], [Vector3(pa1.x, road_y(a, PAD_HALF_W) + 0.03, pa1.y), Vector2(1, v0)],
+				[Vector3(pb1.x, road_y(b, PAD_HALF_W) + 0.03, pb1.y), Vector2(1, v1)], [Vector3(pb0.x, road_y(b, -PAD_HALF_W) + 0.03, pb0.y), Vector2(0, v1)]]
 			for tri in [[0, 1, 2], [0, 2, 3]]:
 				for t: int in tri:
 					st.set_uv(verts[t][1])
