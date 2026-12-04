@@ -345,6 +345,15 @@ func on_net_failed(why: String, was_racing: bool) -> void:
 func _build_boxes() -> void:
 	var bm := BoxMesh.new()
 	bm.size = Vector3(0.9, 0.9, 0.9)
+	# one baked blob shadow under each box spot
+	var blobs: Array[Transform3D] = []
+	var fall := WorldGen.sun_fall() * 0.45
+	for spot in world.box_spots:
+		blobs.append(Transform3D(Basis.from_scale(Vector3(1.3, 1, 1.3)), spot + Vector3(fall.x, 0.09, fall.y)))
+	if not blobs.is_empty():
+		var pm := PlaneMesh.new()
+		pm.size = Vector2(1, 1)
+		world._multimesh(pm, blobs, WorldGen.shadow_mat(true, 0.8), "BoxShadows")
 	for spot in world.box_spots:
 		var n := Node3D.new()
 		var mi := MeshInstance3D.new()

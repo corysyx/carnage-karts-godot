@@ -24,6 +24,7 @@ var wheel_fr: Node3D
 var spins: Array[Node3D] = []
 var bone: Node3D
 var ghost: Node3D
+var blob: MeshInstance3D       # cel shadow on the ground under the kart
 var shield_mesh: MeshInstance3D
 
 var pos := Vector2()
@@ -143,6 +144,14 @@ func setup(r: Node, w: WorldGen, species: Dictionary, player: bool, slot: int) -
 	ghost = Critters.build_ghost()
 	ghost.visible = false
 	race.add_child(ghost)
+	blob = MeshInstance3D.new()
+	var bpm := PlaneMesh.new()
+	bpm.size = Vector2(1, 1)
+	blob.mesh = bpm
+	blob.material_override = WorldGen.shadow_mat(true)
+	blob.top_level = true
+	blob.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(blob)
 	shield_mesh = MeshInstance3D.new()
 	var sm := SphereMesh.new()
 	sm.radius = 1.25
@@ -836,9 +845,24 @@ func _update_tilt(dt: float) -> void:
 		target = (Vector3.UP - fwd3 * pitch_v).normalized()
 	tilt_n = tilt_n.lerp(target, minf(1.0, (14.0 if on_ground else 5.0) * dt)).normalized()
 
+## Keep the cel shadow on the ground, a little downwind of the sun; it
+## shrinks and fades as the kart gets higher in the air.
+func _place_blob(va: float, lean: Basis) -> void:
+	blob.visible = true
+	var gy := z
+	if not on_ground and nr.x >= 0:
+		gy = world.ground(pos, nr).x
+	var up := clampf(z - gy, 0.0, 6.0)
+	var k := 1.0 - up / 9.0
+	var fall := WorldGen.sun_fall() * (0.25 + up * WorldGen.SUN_RUN)
+	var yaw := Basis(Vector3.UP, atan2(-cos(va), -sin(va)))
+	blob.global_transform = Transform3D((lean if on_ground else Basis.IDENTITY) * yaw * Basis.from_scale(Vector3(1.75 * k, 1, 2.5 * k)),
+		Vector3(pos.x + fall.x, gy + 0.09, pos.y + fall.y))
+
 func sync_visual(dt: float) -> void:
 	anim_t += dt
 	if ko > 0.0:
+		blob.visible = false
 		global_position = ko_pos
 		visible = not drown
 		if ghost.visible:
@@ -852,6 +876,7 @@ func sync_visual(dt: float) -> void:
 	var yaw := Basis(Vector3.UP, atan2(-cos(va), -sin(va)))
 	var lean := Basis(Quaternion(Vector3.UP, tilt_n)) if tilt_n.dot(Vector3.UP) < 0.99999 else Basis.IDENTITY
 	global_basis = lean * yaw
+	_place_blob(va, lean)
 	var bob := sin(anim_t * 30.0 + idx) * 0.025 if (on_ground and absf(speed) > 1.0) else 0.0
 	# set the whole position every frame (the stun shake must never add up,
 	# or the body wanders off its wheels)

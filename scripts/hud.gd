@@ -672,7 +672,6 @@ func _build_settings() -> void:
 	_seg(left, "Speed effects:", ["Off", "Low", "Full"], race.fx.level, func(i): race.fx.set_level(i))
 	_seg(left, "Motion blur:", ["Off", "On"], 1 if race.fx.motion_blur else 0, func(i): race.fx.set_blur(i == 1))
 	_seg(right, "Resolution:", ["50%", "70%", "85%", "100%"], RES_SCALES.find(float(st.get_value("video", "res", 1.0))) if RES_SCALES.has(float(st.get_value("video", "res", 1.0))) else 3, func(i): set_res(RES_SCALES[i]))
-	_seg(right, "Shadows:", ["Off", "On"], 1 if st.get_value("video", "shadows", true) else 0, func(i): set_shadows(i == 1))
 	_seg(right, "Anti-aliasing:", ["Off", "On"], 1 if st.get_value("video", "aa", true) else 0, func(i): set_aa(i == 1))
 	_seg(right, "CRT filter:", ["Off", "On"], 1 if st.get_value("video", "crt", true) else 0, func(i): set_crt(i == 1))
 	var hb := _hbox(12)

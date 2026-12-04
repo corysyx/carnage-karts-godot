@@ -787,6 +787,12 @@ func _build_hgrid() -> void:
 ## Soft shade painted into the ground under trees (0 = none, 1 = full).
 ## Trees don't cast real-time shadows: thousands of them made big dark patches
 ## that popped in near the camera.
+func _add_shade(c: Vector2, r: float) -> void:
+	var key := Vector2i(floori(c.x / SHADE_CELL), floori(c.y / SHADE_CELL))
+	if not shade_cells.has(key):
+		shade_cells[key] = []
+	shade_cells[key].append(Vector3(c.x, c.y, r))
+
 func _tree_shade(x: float, z: float) -> float:
 	var cx := floori(x / SHADE_CELL)
 	var cz := floori(z / SHADE_CELL)
@@ -801,8 +807,73 @@ func _tree_shade(x: float, z: float) -> float:
 				best = maxf(best, 1.0 - smoothstep(t.z * 0.45, t.z, d))
 	return best
 
+## Direction shadows fall (horizontal) and how far per metre of height.
+## The sun is 52 degrees up, so a 1 m wall throws about 0.78 m of shadow.
+static func sun_fall() -> Vector2:
+	var ld := Basis.from_euler(Vector3(deg_to_rad(-52.0), deg_to_rad(-35.0), 0.0)) * Vector3(0, 0, -1)
+	return Vector2(ld.x, ld.z).normalized()
+const SUN_RUN := 0.78          # horizontal shadow length per metre of height
+const SUN_RISE := 1.28         # = tan(52 deg)
+
+static var _shadow_mats := {}
+## Shared cel shadow decal material (round blob or solid strip).
+static func shadow_mat(round: bool, strength := 1.0) -> ShaderMaterial:
+	var key := "%s_%s" % [round, strength]
+	if not _shadow_mats.has(key):
+		var m := ShaderMaterial.new()
+		m.shader = preload("res://shaders/baked_shadow.gdshader")
+		m.set_shader_parameter("round", round)
+		m.set_shader_parameter("strength", strength)
+		m.render_priority = 2
+		_shadow_mats[key] = m
+	return _shadow_mats[key]
+
+## Baked light on the ground, per coarse cell (every 2nd grid vertex):
+## 0 = open and sunlit, 0.5 = a bit tucked in, 1 = deep dip or hill shadow.
+var bake := PackedFloat32Array()
+var bake_w := 0
+var bake_h := 0
+
+func _bake_ground() -> void:
+	bake_w = (gnx + 1) / 2
+	bake_h = (gn + 1) / 2
+	bake.resize(bake_w * bake_h)
+	var cell := grid * 2.0
+	var fall := sun_fall()
+	var to_sun := -fall
+	var ao_r := 3                             # cells: about 9 m
+	var dirs := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1), Vector2i(1, 1), Vector2i(-1, 1), Vector2i(1, -1), Vector2i(-1, -1)]
+	for bz in bake_h:
+		for bx in bake_w:
+			var ix := mini(bx * 2, gnx - 1)
+			var iz := mini(bz * 2, gn - 1)
+			var h := hgrid[iz * gnx + ix]
+			# ambient occlusion: how far the ground around rises above this point
+			var acc := 0.0
+			for d: Vector2i in dirs:
+				var sx := clampi(ix + d.x * ao_r * 2, 0, gnx - 1)
+				var sz := clampi(iz + d.y * ao_r * 2, 0, gn - 1)
+				acc += hgrid[sz * gnx + sx]
+			var occ := clampf((acc / 8.0 - h - 0.5) / 2.5, 0.0, 1.0)
+			var v := 0.0 if occ < 0.3 else (0.5 if occ < 0.75 else 1.0)
+			# hill shadow: walk towards the sun; anything above the ray blocks it
+			if v < 1.0:
+				for n in range(1, 13):
+					var px := ix + int(round(to_sun.x * cell * n / grid))
+					var pz := iz + int(round(to_sun.y * cell * n / grid))
+					if px < 0 or pz < 0 or px >= gnx or pz >= gn:
+						break
+					if hgrid[pz * gnx + px] > h + 0.4 + SUN_RISE * cell * n:
+						v = 1.0
+						break
+			bake[bz * bake_w + bx] = v
+
+func _bake_at(ix: int, iz: int) -> float:
+	return bake[mini(iz / 2, bake_h - 1) * bake_w + mini(ix / 2, bake_w - 1)]
+
 func _build_terrain() -> void:
 	var shade_tint := Color(0.6, 0.58, 0.78)
+	_bake_ground()
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var grass_a := _c("grass_a")
@@ -838,6 +909,10 @@ func _build_terrain() -> void:
 				else:
 					col = grass_a if detail.get_noise_2d(cx, cz) < 0.1 else grass_b
 				var sh := _tree_shade(cx, cz)
+				# baked ambient occlusion / hill shadow, snapped to cel steps
+				var bk := (_bake_at(ix, iz) + _bake_at(ix + 1, iz + 1) + _bake_at(ix + (1 if tri[1] == v10 else 0), iz + (0 if tri[1] == v10 else 1))) / 3.0
+				bk = 0.0 if bk < 0.34 else (0.5 if bk < 0.8 else 1.0)
+				sh = maxf(sh, bk * 0.85)
 				if sh > 0.0:
 					col = col.lerp(col * shade_tint, 0.6 * sh)
 				_tri_up(st, a, b, c, col)
@@ -1009,8 +1084,8 @@ func _build_fences() -> void:
 			for st in steps:
 				var qq := q.lerp(q2, float(st) / steps)
 				var gq := lerpf(gy, _fence_ground(q2, j, fw2, sd), float(st) / steps)
+				path[side].append([Vector3(qq.x, gq, qq.y), bas])
 				if style != "picket":
-					path[side].append([Vector3(qq.x, gq, qq.y), bas])
 					continue
 				var hh := 0.95 + rng.randf() * 0.08
 				pickets.append(Transform3D(Basis(bas.x, bas.y * hh, bas.z), Vector3(qq.x, gq + hh * 0.5, qq.y)))
@@ -1027,6 +1102,7 @@ func _build_fences() -> void:
 				var gm := (gy + _fence_ground(q2, j, fw2)) * 0.5
 				for ry: float in [0.28, 0.72]:
 					rails.append(Transform3D(rb, Vector3(mid.x, gm + ry, mid.y)))
+	_build_wall_shadows(path, {"picket": 1.0, "candy": 1.15, "snow": 0.85, "tyres": 0.8}.get(style, 1.0))
 	if style != "picket":
 		_build_wall(style, path)
 		return
@@ -1042,6 +1118,56 @@ func _build_fences() -> void:
 	_multimesh(tm, tips, toon(_c("fence").lightened(0.12), false, 0.02), "FenceTips")
 	_multimesh(postm, posts, toon(_c("post"), false, 0.025), "FencePosts")
 	_multimesh(railm, rails, toon(_c("fence").lerp(_c("post"), 0.45)), "FenceRails")
+
+## Crisp shadow strip along every wall, falling away from the sun (baked once).
+func _build_wall_shadows(path: Array, height: float) -> void:
+	# a little longer than the real sun angle would give: reads better from the kart
+	var off := sun_fall() * 1.5 * height
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var quads := 0
+	for side in 2:
+		var prev = null
+		for e in path[side]:
+			if e == null:
+				prev = null
+				continue
+			var b: Vector3 = e[0]
+			if prev != null:
+				var a: Vector3 = prev
+				if a.distance_to(b) < 3.0:
+					var pts := []
+					for p3: Vector3 in [a, b]:
+						var q := Vector2(p3.x, p3.z) + off
+						var ng := nearest_global(q, RUNOFF_MAX + XW_MAX + BLEND)
+						var gy: float = ground(q, ng).x if ng.x >= 0 else terrain_h(q.x, q.y)
+						pts.append(Vector3(q.x, gy + 0.07, q.y))
+					var a0 := a + Vector3(0, 0.07, 0)
+					var b0 := b + Vector3(0, 0.07, 0)
+					for v: Vector3 in [a0, b0, pts[1], a0, pts[1], pts[0]]:
+						st.set_color(Color.WHITE)
+						st.set_uv(Vector2(0.5, 0.5))
+						st.add_vertex(v)
+					# ambient occlusion: a lighter dark band at the foot of the wall, both sides
+					var d := (b - a).normalized()
+					var perp := Vector3(-d.z, 0, d.x) * 0.55
+					for sgn: float in [1.0, -1.0]:
+						var a1 := a0 + perp * sgn
+						var b1 := b0 + perp * sgn
+						for v: Vector3 in [a0, b0, b1, a0, b1, a1]:
+							st.set_color(Color(1, 1, 1, 0.45))
+							st.set_uv(Vector2(0.5, 0.5))
+							st.add_vertex(v)
+					quads += 1
+			prev = b
+	if quads == 0:
+		return
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = shadow_mat(false, 0.9)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.name = "WallShadows"
+	add_child(mi)
 
 ## Themed barriers along the fence line (Meadow Loop keeps its picket fence).
 func _build_wall(style: String, path: Array) -> void:
@@ -1349,6 +1475,7 @@ func _place_runoff_rocks() -> void:
 				var h := terrain_h(q.x, q.y)
 				var b := Basis(Vector3.UP, r2.randf() * TAU).scaled(Vector3(r * 1.15, r * 0.7, r))
 				runoff_rocks.append(Transform3D(b, Vector3(q.x, h + r * 0.25, q.y)))
+				_add_shade(q + sun_fall() * r * 0.5, r * 1.3)
 				_add_obstacle(q, r * 0.95)
 
 ## True if a point sits on the verge of a different stretch of track (tight

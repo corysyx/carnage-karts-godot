@@ -27,9 +27,9 @@ static func setup(root: Node3D) -> void:
 	sun = DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-52, -35, 0)
 	sun.light_energy = 1.15
-	sun.shadow_enabled = true
-	sun.directional_shadow_max_distance = 45.0
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	# No real-time shadows: they were the most expensive thing on the GPU.
+	# Shadows are baked into the ground and drawn as cel decals instead.
+	sun.shadow_enabled = false
 	root.add_child(sun)
 	if depth_ink:
 		var q := MeshInstance3D.new()
@@ -54,6 +54,6 @@ static func apply_theme(th: Dictionary) -> void:
 	env.fog_light_color = Tracks.col(th, "fog")
 	sun.light_color = Tracks.col(th, "sun")
 
-static func set_shadows(on: bool) -> void:
+static func set_shadows(_on: bool) -> void:
 	if sun:
-		sun.shadow_enabled = on
+		sun.shadow_enabled = false
