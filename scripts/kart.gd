@@ -849,7 +849,9 @@ func sync_visual(dt: float) -> void:
 	var lean := Basis(Quaternion(Vector3.UP, tilt_n)) if tilt_n.dot(Vector3.UP) < 0.99999 else Basis.IDENTITY
 	global_basis = lean * yaw
 	var bob := sin(anim_t * 30.0 + idx) * 0.025 if (on_ground and absf(speed) > 1.0) else 0.0
-	body.position.y = bob
+	# set the whole position every frame (the stun shake must never add up,
+	# or the body wanders off its wheels)
+	body.position = Vector3(0.0, bob, 0.0)
 	body.rotation.z = steer_vis * 0.08 * signf(speed + 0.01)
 	body.scale = Vector3(1.0 + squash * 0.12, 1.0 - squash * 0.22, 1.0 + squash * 0.12)
 	if stun > 0.0:

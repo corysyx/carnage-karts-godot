@@ -25,6 +25,7 @@ func _ready() -> void:
 		var it: String = r.roll_item(1)
 		c1[it] = c1.get(it, 0) + 1
 	print("ITEMTEST rank1 odds ", c1)
+	r.load_map(0)
 	r.begin_mode("quick")
 func _shot(n: String) -> void:
 	get_viewport().get_texture().get_image().save_png("%s/%s.png" % [dir, n])
@@ -58,7 +59,13 @@ func _process(dt: float) -> void:
 				print("ITEMTEST zap box never hit"); step = 3; t = 0
 		3:
 			if t > 0.15 and step == 3:
-				_shot("zapped"); step = 4
+				_shot("zapped"); step = 31
+		31:
+			if t > 1.2:
+				_shot("zapped2"); step = 32
+		32:
+			if t > 2.4:
+				_shot("zapped3"); step = 4
 		4:
 			if t > 3.3:
 				print("ITEMTEST max stun=", snappedf(stun_seen, 0.01), " stun now=", P.stun, " speed=", snappedf(P.speed, 0.1))
