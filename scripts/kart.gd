@@ -86,6 +86,11 @@ var stuck_rev := 0.0
 var ai_drift := false
 var mt_count := [0, 0, 0, 0]  # mini-turbos by tier (stats)
 var steer_vis := 0.0
+## Player steering builds up instead of snapping to full lock (digital keys,
+## quick thumb flicks). Lets go quicker than it builds.
+var steer_s := 0.0
+const STEER_IN := 0.32       # seconds from straight to full lock
+const STEER_OUT := 0.12      # seconds from full lock back to straight
 var drift_vis := 0.0
 var squash := 0.0
 var rank := 0
@@ -186,7 +191,15 @@ func step(dt: float, inp: Dictionary) -> void:
 			respawn()
 		return
 	var thr: float = inp.thr
-	var st: float = inp.steer
+	var st_raw: float = inp.steer
+	var st: float = st_raw
+	if is_player:
+		var target := st_raw
+		var building := absf(target) > absf(steer_s) and signf(target) == signf(steer_s) or absf(steer_s) < 0.001
+		var rate := (1.0 / STEER_IN) if building else (1.0 / STEER_OUT)
+		steer_s = move_toward(steer_s, target, rate * dt)
+		# gentle at first, then the rest of the lock comes in
+		st = steer_s * (0.45 + 0.55 * absf(steer_s))
 	if stun > 0.0:
 		stun -= dt
 		thr = 0.0
@@ -235,7 +248,7 @@ func step(dt: float, inp: Dictionary) -> void:
 	# faster classes steer a touch sharper so corners stay makeable
 	var hmul := 1.0 + (smul - 1.0) * 0.55
 	var turn := 2.3 * float(sp.hdl) * hmul * clampf(speed / 6.25, -1.0, 1.0) * (1.0 if on_ground else 0.4)
-	_drift(dt, inp, thr, st, surf)
+	_drift(dt, inp, thr, st_raw if is_player else st, surf)
 	if drift_dir != 0:
 		# Locked into the drift: the stick only tightens (into the turn) or
 		# widens (away from it); you can never straighten out or turn the other way.
@@ -350,7 +363,7 @@ func step(dt: float, inp: Dictionary) -> void:
 			race.gore.track(pos + side * (1.0 if randf() < 0.5 else -1.0), z, a, bloody_tyres / 2.5)
 	if boost > 0.0 and randf() < 0.25:
 		race.gore.spark(Vector3(pos.x, z + 0.4, pos.y) - Vector3(cos(a), 0, sin(a)) * 1.1, Color.from_hsv(randf(), 0.5, 1.0))
-	if absf(nr.y) > WorldGen.HALF + 1.5:
+	if world.lat_n(int(nr.x), nr.y) > WorldGen.HALF + 1.5:
 		off_t += dt
 	else:
 		off_t = 0.0
@@ -549,6 +562,7 @@ func _clear_motion_visuals() -> void:
 	drift_in = 0.0
 	drift_vis = 0.0
 	steer_vis = 0.0
+	steer_s = 0.0
 	squash = 0.0
 	tilt_n = Vector3.UP
 	pitch_v = 0.0
@@ -660,7 +674,7 @@ func knock_out() -> void:
 ## Trees, rocks and signs out on the run-off are solid: glance off them, or
 ## stop dead (and bounce back a little) if you drive straight into one.
 func _hit_obstacles() -> void:
-	if absf(nr.y) < WorldGen.WALL_IN:
+	if world.lat_n(int(nr.x), nr.y) < WorldGen.WALL_IN:
 		return
 	for ob: Vector3 in world.obstacles_near(pos):
 		var c := Vector2(ob.x, ob.y)

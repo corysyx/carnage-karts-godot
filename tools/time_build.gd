@@ -19,5 +19,12 @@ func _init() -> void:
 		for key in w.obstacles:
 			obs += w.obstacles[key].size()
 		print("   run-off: %d%% of fence length, %d%% of the lap has one side open; %d rocks, %d solid obstacles" % [100 * wide / (2 * w.N), 100 * any_side / w.N, w.runoff_rocks.size(), obs])
+		var wd := 0
+		var mx := 0.0
+		for k in w.N:
+			if w.xw[k] > 0.5:
+				wd += 1
+			mx = maxf(mx, w.xw[k])
+		print("   wide road: %d%% of the lap, up to +%.1f m each side; %d dash panels (%d uphill)" % [100 * wd / w.N, mx, w.pads.size(), w.uphill_pads])
 		w.queue_free()
 	quit()

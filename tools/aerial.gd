@@ -37,11 +37,26 @@ func _init() -> void:
 					if w.fence_w[k * 2 + sd] > best:
 						best = w.fence_w[k * 2 + sd]
 						base = k
-		var k0 := (base - 16 + w.N) % w.N
+		var side_off := 3.0
+		var look_side := 5.0
+		var back := 16
+		if at == -3:
+			# the middle of the widest stretch of road
+			var bx := 0.0
+			for k in w.N:
+				if w.xw[k] > bx:
+					bx = w.xw[k]
+					base = k
+			side_off = 0.0; look_side = 0.0; back = 30
+		if at == -4 and w.pads.size() > 0:
+			# the last uphill dash panel, seen from down the hill
+			base = int(w.pads[w.pads.size() - 1].x)
+			side_off = 0.0; look_side = 0.0; back = 22
+		var k0 := (base - back + w.N) % w.N
 		var n0 := Vector2(-w.T[k0].y, w.T[k0].x)
-		var p0 := w.P[k0] + n0 * 3.0
+		var p0 := w.P[k0] + n0 * side_off
 		var k1 := (base + 10) % w.N
-		cam.look_at_from_position(Vector3(p0.x, w.TH[k0] + low, p0.y), Vector3(w.P[k1].x, w.TH[k1], w.P[k1].y) + Vector3(n0.x, 0, n0.y) * 5.0, Vector3.UP)
+		cam.look_at_from_position(Vector3(p0.x, w.TH[k0] + low, p0.y), Vector3(w.P[k1].x, w.TH[k1], w.P[k1].y) + Vector3(n0.x, 0, n0.y) * look_side, Vector3.UP)
 	else:
 		cam.look_at_from_position(Vector3(0, 300, 0), Vector3.ZERO, Vector3(0, 0, -1))
 	cam.make_current()

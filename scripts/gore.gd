@@ -207,7 +207,7 @@ func _process(dt: float) -> void:
 		var gy := maxf(world.terrain_h(pp.x, pp.z), WorldGen.WATER)
 		if pp.y < gy + 1.2:
 			# close to the ground: check for road (which sits above the terrain under it)
-			var nr := world.nearest_global(Vector2(pp.x, pp.z), WorldGen.WALL_OUT + 1.0)
+			var nr := world.nearest_global(Vector2(pp.x, pp.z), WorldGen.WALL_OUT + 1.0 + WorldGen.XW_MAX)
 			if nr.x >= 0:
 				gy = maxf(world.ground(Vector2(pp.x, pp.z), nr).x, WorldGen.WATER)
 		if t == 1 and pp.y > gy + 0.2 and level > 0 and randf() < 0.35:

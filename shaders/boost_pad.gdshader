@@ -10,7 +10,9 @@ uniform float chevrons = 3.0;
 
 void fragment() {
 	vec2 uv = UV;
-	float f = fract(uv.y * chevrons - abs(uv.x - 0.5) * 1.4 - TIME * 1.6);
+	// "+ abs" puts each chevron's tip ahead of its arms, so every arrow points
+	// forward, the same way it scrolls and the same way the race goes
+	float f = fract(uv.y * chevrons + abs(uv.x - 0.5) * 1.4 - TIME * 1.6);
 	vec3 c = mix(col_a.rgb, col_b.rgb, step(0.5, f));
 	// glow towards the centre line
 	c += vec3(0.25, 0.18, 0.05) * (1.0 - abs(uv.x - 0.5) * 2.0) * (0.6 + 0.4 * sin(TIME * 9.0));
