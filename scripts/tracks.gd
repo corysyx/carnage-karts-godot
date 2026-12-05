@@ -26,10 +26,10 @@ const THEMES := [
 		"sky_top": "b88cff", "sky_horizon": "ffd6f0", "fog": "ffd6f0", "ambient": "e0c8ff", "sun": "fff0f8",
 	},
 	{
-		"name": "Frosty Peaks", "wall": "snow", "blurb": "Snowy switchbacks between pine forests. Brrr.",
+		"name": "Frosty Peaks", "wall": "snow", "road": "ice", "blurb": "Snowy switchbacks between pine forests. Brrr.",
 		"seed": 424242, "h_off": 0.37, "h_scale": 74.0, "radius": [35.0, 21.0], "size": 110.0, "wobble": 0.40, "cps": 15,
 		"grass_a": "eaf2ff", "grass_b": "d6e6ff", "sand": "cfdcef", "rock": "8f9fc8", "snow": "ffffff",
-		"water": "7ccaff", "verge": "e4eeff", "far": "dfe9fb", "asphalt": "545a72",
+		"water": "7ccaff", "verge": "e4eeff", "far": "dfe9fb", "asphalt": "8299b4",
 		"hills": ["c6d4f5", "eef4ff"], "fence": "c99a6a", "post": "6e4630",
 		"trees": {"pine": 0.75, "round": 0.0, "candy": 0.0, "bush": 0.25},
 		"pine_col": "2f8f6a", "round_col": "5cc860", "candy_col": "ff92c8", "bush_col": "d8eaff", "trunk": "7a5236",

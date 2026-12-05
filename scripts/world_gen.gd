@@ -972,9 +972,16 @@ func _build_road() -> void:
 	var yellow := Color("ffd640")
 	var dark := Color("2e2638")
 	# Candy Canyon: a chocolate road with icing lines, candy-stick kerbs and sprinkles
-	var candy: bool = theme.get("road", "") == "candy"
-	var line_col := Color("fff8f0") if candy else yellow
-	var kerb_cols := [Color("ff7fbf"), Color("fff8fc"), Color("8ff0c8"), Color("fff8fc")] if candy else [white, red]
+	var road_style: String = theme.get("road", "")
+	var candy := road_style == "candy"
+	var ice := road_style == "ice"
+	var line_col := Color("fff8f0") if candy else (Color("f4faff") if ice else yellow)
+	var kerb_cols := [white, red]
+	if candy:
+		kerb_cols = [Color("ff7fbf"), Color("fff8fc"), Color("8ff0c8"), Color("fff8fc")]
+	elif ice:
+		# Frosty Peaks: ice-blue and snow-white kerbs on a glacier-ice road
+		kerb_cols = [Color("2f63c4"), Color("ffffff")]
 	for i in N:
 		var j := (i + 1) % N
 		var na := Vector2(-T[i].y, T[i].x)
@@ -1045,6 +1052,53 @@ func _build_road() -> void:
 	add_child(mi)
 	if candy:
 		_build_sprinkles()
+	elif ice:
+		_build_ice_detail()
+
+## Frosty Peaks road detail: glittering frost flecks and thin cracks in the ice.
+func _build_ice_detail() -> void:
+	var r2 := RandomNumberGenerator.new()
+	r2.seed = seed_v * 17 + 3
+	var frost: Array[Transform3D] = []
+	var glint: Array[Transform3D] = []
+	var cracks: Array[Transform3D] = []
+	for i in range(0, N, 2):
+		if i >= N - 6 or i < 6:
+			continue
+		var nrm := Vector2(-T[i].y, T[i].x)
+		var w := HALF - KERB - 0.35 + xw[i]
+		for _n in 5:
+			var lat := r2.randf_range(-w, w)
+			if absf(lat) < 0.3:
+				continue
+			var q := P[i] + nrm * lat + T[i] * r2.randf_range(-0.5, 0.5)
+			var yaw := Basis(Vector3.UP, r2.randf() * TAU)
+			var sz := r2.randf_range(0.07, 0.16)
+			# little diamonds of frost (a square turned 45 degrees)
+			var x := Transform3D(yaw * Basis(Vector3.UP, PI / 4) * Basis.from_scale(Vector3(sz, 1, sz)), Vector3(q.x, road_y(i, lat) + 0.035, q.y))
+			(glint if r2.randf() < 0.3 else frost).append(x)
+		# now and then a crack: a few thin zig-zag pieces
+		if r2.randf() < 0.16:
+			var lat2 := r2.randf_range(-w + 0.5, w - 0.5)
+			var q2 := P[i] + nrm * lat2
+			var ang := r2.randf() * TAU
+			for _seg in r2.randi_range(2, 4):
+				var ln := r2.randf_range(0.6, 1.4)
+				var dir := Vector2(cos(ang), sin(ang))
+				var mid := q2 + dir * ln * 0.5
+				var nr2 := nearest_local(mid, i, 20)
+				if absf(nr2.y) > w:
+					break
+				cracks.append(Transform3D(Basis(Vector3.UP, -ang) * Basis.from_scale(Vector3(ln, 1, 0.07)), Vector3(mid.x, road_y(i, nr2.y) + 0.03, mid.y)))
+				q2 += dir * ln
+				ang += r2.randf_range(-0.9, 0.9)
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(1, 1)
+	var sets := [[frost, Color("e6f4ff"), "Frost"], [glint, Color("ffffff"), "FrostGlint"], [cracks, Color("3a5680"), "IceCracks"]]
+	for e in sets:
+		var mat := toon(e[1])
+		mat.set_shader_parameter("shadow_band", 1.0)
+		_multimesh(pm, e[0], mat, e[2])
 
 ## Rainbow sprinkles scattered over the chocolate road (flat, so they cost very little).
 func _build_sprinkles() -> void:
