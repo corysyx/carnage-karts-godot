@@ -1,4 +1,4 @@
 class_name BuildInfo
 extends RefCounted
 ## Written by tools/export_web.sh at export time.
-const STAMP := "2026-12-05 13:47"
+const STAMP := "2026-12-06 05:04"

@@ -1003,6 +1003,14 @@ func icon(it: String, cx: float, cy: float, s: float) -> void:
 			draw_rect(Rect2(c + Vector2(-0.04, 0.0) * k, Vector2(0.08, 0.45) * k), Color("fff7e8"))
 			draw_circle(c + Vector2(0, -0.12) * k, 0.3 * k, Color("ff6fa8"))
 			draw_arc(c + Vector2(0, -0.12) * k, 0.17 * k, 0, 4.5, 12, Color.WHITE, 2.0 * u)
+		"beehive":
+			# a striped honey-yellow hive with a little door
+			for r in 3:
+				var w := (0.42 - absf(float(r) - 1.0) * 0.08) * k
+				var y := (-0.26 + r * 0.22) * k
+				draw_rect(Rect2(c + Vector2(-w, y), Vector2(w * 2.0, 0.2 * k)), Color("ffc93c") if r % 2 == 0 else Color("e8a020"))
+			draw_rect(Rect2(c + Vector2(-0.09, 0.08) * k, Vector2(0.18, 0.12) * k), INKC)
+			_bee_icon(c + Vector2(0.36, -0.32) * k, 0.5 * k / 22.0)
 		"fakebox":
 			var bs := 0.36 * k
 			draw_rect(Rect2(c - Vector2(bs, bs), Vector2(bs, bs) * 2.0), Color.from_hsv(fmod(race.t * 0.25, 1.0), 0.5, 1.0))
@@ -1072,6 +1080,37 @@ func _draw_lock_on() -> void:
 		T("CARROT INCOMING!", W * 0.5 - 44, 63, 9, HORIZONTAL_ALIGNMENT_LEFT, Color("ff7a8a"))
 	else:
 		warn_beep = 0.0
+
+# ------------------------------------------------------------------ bee swarm
+## A tiny cartoon bee (s = scale in HUD units).
+func _bee_icon(p: Vector2, s: float, flap := 0.0) -> void:
+	var wy := 1.0 - 0.6 * flap
+	draw_set_transform(p + Vector2(-2, -4) * s * u, -0.4, Vector2(1, wy))
+	draw_circle(Vector2.ZERO, 3.2 * s * u, Color(1, 1, 1, 0.85))
+	draw_set_transform(p + Vector2(2, -4) * s * u, 0.4, Vector2(1, wy))
+	draw_circle(Vector2.ZERO, 3.2 * s * u, Color(1, 1, 1, 0.85))
+	draw_set_transform(p, 0, Vector2(1.35, 1))
+	draw_circle(Vector2.ZERO, 4.2 * s * u, INKC)
+	draw_circle(Vector2.ZERO, 3.3 * s * u, Color("ffd23f"))
+	draw_set_transform(Vector2.ZERO)
+	for sx: float in [-1.4, 1.4]:
+		draw_rect(Rect2(p + Vector2(sx - 0.7, -3.2) * s * u, Vector2(1.4, 6.4) * s * u), INKC)
+
+## Swarmed: bees zip across your screen and the edges go honey-coloured.
+func _draw_swarm() -> void:
+	var P: Kart = race.player
+	if P == null or P.swarm <= 0.0 or P.swarm > race.SWARM_TIME:
+		return
+	var left: float = P.swarm
+	var a: float = clampf(left / 0.5, 0.0, 1.0) * clampf((race.SWARM_TIME - left) / 0.3, 0.0, 1.0)
+	draw_rect(Rect2(0, 0, W * u, 225.0 * u), Color(1.0, 0.8, 0.2, 0.08 * a))
+	draw_rect(Rect2(3 * u, 3 * u, (W - 6) * u, 219 * u), Color(1.0, 0.78, 0.15, 0.45 * a), false, 6.0 * u)
+	var n := int(12 * a)
+	for i in n:
+		var ph: float = float(i) * 1.73 + race.t * (0.9 + float(i % 5) * 0.25)
+		var x: float = fposmod(float(i) * 61.0 + race.t * (60.0 + float(i % 3) * 35.0) * (1.0 if i % 2 == 0 else -1.0), W + 40.0) - 20.0
+		var y: float = 40.0 + fposmod(float(i) * 37.0, 150.0) + sin(ph * 3.1) * 14.0
+		_bee_icon(Vector2(x, y) * u, 0.9 + 0.35 * float(i % 3), float(int(race.t * 30.0 + i) % 2))
 
 # ------------------------------------------------------------------ start meter
 ## Phone start boost: during the countdown a meter swings back and forth.
@@ -1159,6 +1198,7 @@ func _draw() -> void:
 			draw_rect(Rect2((s.x + d.dx - d.w / 2.0) * u, s.y * u, d.w * u, l * u), col)
 			C(s.x + d.dx, s.y + l, d.w * 0.75, col)
 		C(s.x - s.r * 0.2, s.y - s.r * 0.2, s.r * 0.55, Color(0.35, 0.0, 0.03, a * 0.6))
+	_draw_swarm()
 	if race.zap_flash > 0.0:
 		var za: float = race.zap_flash * (0.6 + 0.4 * sin(race.t * 60.0))
 		draw_rect(Rect2(0, 0, W * u, 225.0 * u), Color(0.5, 0.85, 1.0, za * 0.18))

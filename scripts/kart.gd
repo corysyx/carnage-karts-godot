@@ -49,6 +49,11 @@ var spin_a := 0.0
 var invuln := 0.0
 var shield := 0.0
 var stun := 0.0               # Zap Box shock: no control, sparks, buzzing
+var swarm := 0.0              # Beehive: seconds left (includes the swarm's flight in)
+var swarm_vis := 0.0          # swarm on a kart someone else controls (visual only)
+var swarm_t := 0.0
+var swarm_from := Vector3.ZERO
+var bees: Node3D
 var boost := 0.0
 var last_pad := -1
 var air_n := 0
@@ -248,6 +253,10 @@ func step(dt: float, inp: Dictionary) -> void:
 		max_s *= 0.6
 	elif surf == 2:
 		max_s *= 0.35
+	if swarm > 0.0:
+		swarm -= dt
+		if swarm < race.SWARM_TIME:          # arrived: bees everywhere, can't see, slow down
+			max_s *= race.SWARM_SLOW
 	if boost > 0.0:
 		max_s *= 1.5
 		if thr <= 0.0 and spin <= 0.0:
@@ -502,6 +511,8 @@ func respawn() -> void:
 	ko = 0.0
 	spin = 0.0
 	stun = 0.0
+	swarm = 0.0
+	swarm_vis = 0.0
 	_clear_motion_visuals()
 	off_t = 0.0
 	drown = false
@@ -694,6 +705,8 @@ func knock_out() -> void:
 	shield = 0.0
 	spin = 0.0
 	stun = 0.0
+	swarm = 0.0
+	swarm_vis = 0.0
 	_clear_motion_visuals()
 	kos += 1
 	_set_wreck(true)
@@ -845,6 +858,52 @@ func _update_tilt(dt: float) -> void:
 		target = (Vector3.UP - fwd3 * pitch_v).normalized()
 	tilt_n = tilt_n.lerp(target, minf(1.0, (14.0 if on_ground else 5.0) * dt)).normalized()
 
+## Bees buzzing round the kart while swarmed (they fly in from the hive first).
+func _update_bees(dt: float) -> void:
+	var left := maxf(swarm, swarm_vis)
+	if puppet:
+		swarm_vis = maxf(0.0, swarm_vis - dt)
+	if left <= 0.0 or ko > 0.0:
+		if bees:
+			bees.visible = false
+		return
+	if bees == null:
+		bees = Node3D.new()
+		bees.top_level = true
+		add_child(bees)
+		var body := SphereMesh.new()
+		body.radius = 0.09
+		body.height = 0.15
+		body.radial_segments = 6
+		body.rings = 3
+		var wing := BoxMesh.new()
+		wing.size = Vector3(0.16, 0.01, 0.08)
+		var ym := WorldGen.toon(Color("ffd23f"), false, 0.02)
+		var wm := WorldGen.toon(Color(1, 1, 1, 1))
+		for i in 12:
+			var b := MeshInstance3D.new()
+			b.mesh = body
+			b.material_override = ym
+			var w := MeshInstance3D.new()
+			w.mesh = wing
+			w.material_override = wm
+			w.position = Vector3(0, 0.07, 0)
+			b.add_child(w)
+			bees.add_child(b)
+	bees.visible = true
+	swarm_t += dt
+	var here := Vector3(pos.x, z + 0.9, pos.y)
+	var fly := clampf(swarm_t / race.SWARM_TRAVEL, 0.0, 1.0)
+	var c := swarm_from.lerp(here, fly * fly * (3.0 - 2.0 * fly)) if swarm_from != Vector3.ZERO else here
+	bees.global_position = c
+	var spread := lerpf(0.5, 1.3, fly)
+	for i in bees.get_child_count():
+		var b: Node3D = bees.get_child(i)
+		var ph: float = float(i) * 2.399 + race.t * (3.0 + float(i % 4) * 0.7)
+		b.position = Vector3(cos(ph) * spread * (0.7 + 0.3 * sin(ph * 1.7)), sin(ph * 2.3 + i) * 0.45 + 0.2, sin(ph) * spread)
+		b.rotation.y = -ph
+		b.get_child(0).scale.x = 1.0 if int(race.t * 40.0 + i) % 2 == 0 else 0.4   # wings flapping
+
 ## Keep the cel shadow on the ground, a little downwind of the sun; it
 ## shrinks and fades as the kart gets higher in the air.
 func _place_blob(va: float, lean: Basis) -> void:
@@ -877,6 +936,7 @@ func sync_visual(dt: float) -> void:
 	var lean := Basis(Quaternion(Vector3.UP, tilt_n)) if tilt_n.dot(Vector3.UP) < 0.99999 else Basis.IDENTITY
 	global_basis = lean * yaw
 	_place_blob(va, lean)
+	_update_bees(dt)
 	var bob := sin(anim_t * 30.0 + idx) * 0.025 if (on_ground and absf(speed) > 1.0) else 0.0
 	# set the whole position every frame (the stun shake must never add up,
 	# or the body wanders off its wheels)
@@ -901,7 +961,7 @@ func sync_visual(dt: float) -> void:
 func net_pack() -> PackedFloat32Array:
 	return PackedFloat32Array([idx, pos.x, pos.y, z, a, speed, steer_vis, drift_vis, drift_tier,
 		boost, ko, 1.0 if drown else 0.0, shield, spin_a, invuln, lap, seg, prog,
-		1.0 if finished else 0.0, finish_time, squash, 1.0 if on_ground else 0.0, kos, stun])
+		1.0 if finished else 0.0, finish_time, squash, 1.0 if on_ground else 0.0, kos, stun, swarm])
 
 func net_apply(d: PackedFloat32Array) -> void:
 	if d.size() < 23:
@@ -944,6 +1004,8 @@ func net_apply(d: PackedFloat32Array) -> void:
 	kos = int(d[22])
 	if d.size() > 23:
 		stun = d[23]
+	if d.size() > 24:
+		swarm_vis = d[24]
 	net_age = 0.0
 	if not has_net:
 		has_net = true

@@ -2,8 +2,8 @@ extends Node3D
 ## Game flow: menu -> countdown -> race -> results. Owns the racers, camera,
 ## item boxes, projectiles, and wires up HUD, gore and sound.
 
-const ITEMS := ["rocket", "saw", "mine", "slime", "boost", "shield", "fakebox"]
-const ITEM_NAME := {"rocket": "Carrot Rocket", "saw": "Buzz Saw", "mine": "Spike Mine", "slime": "Slime Puddle", "boost": "Sugar Rush", "shield": "Bubble Shield", "fakebox": "Zap Box"}
+const ITEMS := ["rocket", "saw", "mine", "slime", "boost", "shield", "fakebox", "beehive"]
+const ITEM_NAME := {"rocket": "Carrot Rocket", "saw": "Buzz Saw", "mine": "Spike Mine", "slime": "Slime Puddle", "boost": "Sugar Rush", "shield": "Bubble Shield", "fakebox": "Zap Box", "beehive": "Beehive"}
 const KILL_LINES := ["turned you into jam!", "popped you like a juice box!", "made a critter smoothie out of you!", "sent you to the big meadow in the sky!"]
 const SPLAT_LINES := ["SPLAT! You turned {n} into jam!", "SQUISH! {n} is now road paint!", "KABLOOEY! Bye bye, {n}!", "{n} went everywhere!"]
 const MODES := ["quick", "gp", "tt"]
@@ -34,6 +34,7 @@ var gas_press_cd := 9.0
 var shake := 0.0
 var hit_flash := 0.0
 var zap_flash := 0.0
+var buzz_t := 0.0
 var cam_a := 0.0
 var cam_h := 5.0
 var selected := 0
@@ -121,6 +122,8 @@ func _ready() -> void:
 		for a in uargs:
 			if a.begins_with("--menushot="):
 				add_child(load("res://tools/lobbyshot.gd").new())
+			if a.begins_with("--beetest="):
+				add_child.call_deferred(load("res://tools/bee_test.gd").new())
 			if a.begins_with("--treetest="):
 				add_child.call_deferred(load("res://tools/tree_test.gd").new())
 			if a.begins_with("--itemtest="):
@@ -534,7 +537,11 @@ func roll_item(rank: int) -> String:
 	if rank == 0:
 		return _pick({"slime": 30.0, "mine": 35.0, "fakebox": 35.0})
 	var tt := rank / 5.0
-	var w := {"fakebox": 16.0 * (1.0 - tt) * (1.0 - tt), "rocket": 35.0 * tt, "boost": 6.0 + 26.0 * tt, "saw": 15.0 + 6.0 * tt, "shield": 20.0 - 10.0 * tt, "mine": 30.0 - 25.0 * tt, "slime": 30.0 - 27.0 * tt}
+	var w := {}
+	# Beehive: only for the last two places
+	if rank >= racers.size() - 2 and racers.size() >= 3:
+		w["beehive"] = 14.0
+	w.merge({"fakebox": 16.0 * (1.0 - tt) * (1.0 - tt), "rocket": 35.0 * tt, "boost": 6.0 + 26.0 * tt, "saw": 15.0 + 6.0 * tt, "shield": 20.0 - 10.0 * tt, "mine": 30.0 - 25.0 * tt, "slime": 30.0 - 27.0 * tt})
 	return _pick(w)
 
 func _pick(w: Dictionary) -> String:
@@ -608,6 +615,28 @@ func _fire(k: Kart, it: String, aim_d: int, forced_target: Kart, pid: int) -> vo
 				Sfx.play("boost")
 				Sfx.play("whoosh", 0.8)
 				fx.event("boost")
+		"beehive":
+			# a swarm flies out to every kart ahead of the user
+			var hit := 0
+			for o in racers:
+				if o == k or o.rank >= k.rank or o.finished or o.ko > 0.0:
+					continue
+				if o.shield > 0.0:
+					if o.is_player:
+						msg("Your bubble kept the bees off!", Color("7fd6ff"))
+					continue
+				o.swarm_from = Vector3(k.pos.x, k.z + 1.2, k.pos.y)
+				o.swarm_t = 0.0
+				if not o.puppet:
+					o.swarm = SWARM_TIME + SWARM_TRAVEL
+				else:
+					o.swarm_vis = SWARM_TIME + SWARM_TRAVEL
+				hit += 1
+				if o.is_player:
+					msg("BEE SWARM! Buzz off!", Color("ffd23f"), 3.0)
+			if k.is_player:
+				Sfx.play("buzz")
+				msg("Beehive! %d kart%s swarmed" % [hit, "" if hit == 1 else "s"], Color("ffd23f"))
 		"shield":
 			k.shield = 10.0
 			if k.is_player: Sfx.play("shield")
@@ -696,6 +725,9 @@ func hit_kart(k: Kart, p: Dictionary, forced := false) -> bool:
 	return true
 
 const STUN_TIME := 3.0
+const SWARM_TIME := 4.0       # seconds slowed by a bee swarm
+const SWARM_TRAVEL := 0.6     # time for the swarm to fly to its target
+const SWARM_SLOW := 0.6       # top speed while swarmed
 
 func zap_kart(k: Kart, by: Kart) -> void:
 	if not k.puppet:
@@ -765,7 +797,7 @@ func _ai_items(k: Kart, dt: float) -> void:
 		return false
 	var use := false
 	match it:
-		"boost", "shield":
+		"boost", "shield", "beehive":
 			use = k.item_held > 0.6
 		"rocket":
 			use = k.item_held > 1.0 or k.item_held > 10.0
@@ -904,6 +936,12 @@ func _process(dt: float) -> void:
 			gore.spark(sp3, Color("7fd6ff") if randf() < 0.6 else Color("fff6a0"))
 	if player and player.stun > 0.0 and randf() < dt * 3.0:
 		Sfx.play("zap", 0.35)
+	# bees buzzing in your ears
+	if player and player.swarm > 0.0 and player.swarm < SWARM_TIME:
+		buzz_t -= dt
+		if buzz_t <= 0.0:
+			buzz_t = 0.5
+			Sfx.play("buzz", 0.55)
 	fx.update(dt)
 	_follow_cam(dt)
 	Sfx.engine_update((state == "race" or state == "countdown") and player.ko <= 0.0, player.speed, player.boost > 0.0)
