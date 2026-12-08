@@ -63,7 +63,10 @@ func setup(r: Node, w: WorldGen) -> void:
 	mm_bone = _mm_shader(_bone_mesh(), MAX_GIB, gib, {})
 	var pb := SphereMesh.new()
 	pb.radius = 0.5; pb.height = 1.0; pb.radial_segments = 10; pb.rings = 5
-	mm_puff = _mm_shader(pb, MAX_PUFF, preload("res://shaders/fx_puff.gdshader"), {})
+	# puffs are drawn with a hand-drawn cloud sprite (made with SpriteCook), facing the camera
+	var pq := QuadMesh.new()
+	pq.size = Vector2(1.25, 1.25)
+	mm_puff = _mm_shader(pq, MAX_PUFF, preload("res://shaders/fx_sprite.gdshader"), {"tex": preload("res://assets/fx/smoke_puff.png")})
 	var quad := QuadMesh.new()
 	quad.size = Vector2(1, 1)
 	var plane := PlaneMesh.new()
@@ -428,6 +431,7 @@ func _process(dt: float) -> void:
 	var nc := 0
 	var nb := 0
 	var np := 0
+	var cam_b: Basis = race.cam.global_basis if race.cam else Basis()
 	var nbl := 0
 	var nl := 0
 	var nbo := 0
@@ -440,8 +444,12 @@ func _process(dt: float) -> void:
 		if t == 7 or t == 8:
 			if np < MAX_PUFF:
 				var ps := p_size[j] * clampf(p_life[j] * (5.0 if t == 7 else 2.2), 0.0, 1.0)
-				mm_puff.set_instance_transform(np, Transform3D(Basis().scaled(Vector3(ps, ps, ps)), p_pos[j]))
-				mm_puff.set_instance_color(np, p_col[j])
+				# each puff keeps its own roll, and turns slowly as it drifts
+				var roll := p_seed[j] * TAU + p_life[j] * (1.5 if p_seed[j] > 0.5 else -1.5)
+				mm_puff.set_instance_transform(np, Transform3D(cam_b * Basis(Vector3(0, 0, 1), roll) * Basis.from_scale(Vector3(ps, ps, 1)), p_pos[j]))
+				var pc := p_col[j]
+				pc.a = 1.0
+				mm_puff.set_instance_color(np, pc)
 				np += 1
 			continue
 		if t == 3:
