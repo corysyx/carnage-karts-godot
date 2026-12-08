@@ -83,9 +83,17 @@ func setup(r: Node) -> void:
 ## version of the chase view, Bumper is a bit wider.
 func mode_fov() -> float:
 	match int(race.cam_mode):
-		0: return 50.0
+		0: return 64.0
 		3: return BASE_FOV + 8.0
 	return BASE_FOV
+
+## How strongly the speed effects play on each camera, tuned so all four feel
+## about as fast: [speed zoom-out, speed lines / blur / vignette]
+func mode_gain() -> Vector2:
+	match int(race.cam_mode):
+		0: return Vector2(1.3, 1.2)
+		3: return Vector2(0.75, 0.8)
+	return Vector2(1.0, 1.0)
 
 func set_level(l: int) -> void:
 	level = l
@@ -166,8 +174,9 @@ func update(dt: float) -> void:
 	# --- FOV: widens with speed, punches out on boosts, a touch more while drifting
 	kick = maxf(0.0, kick - dt * 9.0)
 	var base: float = mode_fov()
-	# speed widening scales with the camera's own view (Close is zoomed in)
-	var k := base / BASE_FOV
+	# each camera has its own strength (see mode_gain)
+	var gain := mode_gain()
+	var k := gain.x
 	var target := base + (13.0 * pow(minf(s, 1.3), 1.5) + (4.0 if boosting else 0.0) + (2.5 if drifting else 0.0) + kick) * k
 	if lite:
 		target = base + (target - base) * 0.6
@@ -209,7 +218,9 @@ func update(dt: float) -> void:
 		blur = clampf((s - 0.5) * 0.6, 0.0, 0.3) + (0.18 if boosting else 0.0)
 	if lite:
 		lines *= 0.6
-	var vig := clampf((s - 0.7) * 0.6, 0.0, 0.25) + (0.15 if boosting else 0.0)
+	lines *= gain.y
+	blur = minf(blur * gain.y, 0.5)
+	var vig := (clampf((s - 0.7) * 0.6, 0.0, 0.25) + (0.15 if boosting else 0.0)) * gain.y
 	var any := blur > 0.01 or lines > 0.01 or flash > 0.01 or vig > 0.01
 	rect.visible = any
 	if any:

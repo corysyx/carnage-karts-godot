@@ -37,6 +37,9 @@ var zap_flash := 0.0
 var buzz_t := 0.0
 var cam_a := 0.0
 var cam_h := 5.0
+var bump_a := 0.0             # bumper cam: smoothed heading
+var bump_up := Vector3.UP     # bumper cam: smoothed road tilt
+var bump_was := false
 var selected := 0
 var gore_level := 1
 var msgs: Array[Dictionary] = []
@@ -1234,21 +1237,35 @@ func _follow_cam(dt: float) -> void:
 	var f := Vector2(cos(cam_a), sin(cam_a))
 	var bumper := cam_mode == 3 and P.ko <= 0.0
 	P.body.visible = not bumper
+	if not bumper:
+		bump_was = false
 	# own smoke/flames would fill a bumper-cam rear view
 	for e in [P.smoke_l, P.smoke_r, P.flames]:
 		e.visible = not (bumper and back)
 	if bumper:
-		# first person from the kart's nose; follows its tilt, drift and spins
-		var xf := P.global_transform
-		var eye := xf * Vector3(0, 1.4, 1.15 if back else -0.9)
-		var look := xf * Vector3(0, 0.95, 14.0 if back else -14.0)
-		cam.global_position = eye
-		cam.look_at(look)
+		# First person from the kart's nose. Not bolted to the kart: the heading is
+		# smoothed (about a tenth of a second), a drift only swings it partway, and
+		# body lean, hops and spins are ignored, so steering flicks become smooth sweeps.
+		var want_a: float = P.a + P.drift_vis * 0.35
+		if not bump_was:
+			bump_a = want_a
+			bump_up = P.tilt_n
+		bump_a += Kart.adiff(bump_a, want_a) * minf(1.0, 9.0 * dt)
+		bump_up = bump_up.lerp(P.tilt_n, minf(1.0, 5.0 * dt)).normalized()
+		var f3 := Vector3(cos(bump_a), 0, sin(bump_a))
+		var fwd := (f3 - bump_up * f3.dot(bump_up)).normalized()
+		if back:
+			fwd = -fwd
+		var base := Vector3(P.pos.x, P.z, P.pos.y)
+		cam.global_position = base + bump_up * 1.4 + fwd * (1.15 if back else 0.9)
+		# aim well down the road: a far target keeps the horizon steady
+		cam.look_at(base + bump_up * 0.8 + fwd * 24.0, bump_up)
 	else:
 		# chase cameras: distance, height, look-ahead, look height
-		# Close is Normal's camera zoomed in (narrower view, aimed a touch higher)
-		var prm: Array = [[4.4, 2.95, 2.5, 1.05], [3.3, 2.4, 2.0, 0.8], [4.4, 3.0, 2.5, 0.9]][mini(cam_mode, 2)]
-		var dist: float = 9.0 if P.ko > 0.0 else float(prm[0]) + fx.dist_extra * [0.45, 0.55, 0.7][mini(cam_mode, 2)]
+		# Close has a slightly tighter lens than Normal and sits in close and low, so the
+		# kart is big on screen but the road still rushes past
+		var prm: Array = [[3.3, 2.5, 1.9, 1.05], [3.3, 2.4, 2.0, 0.8], [4.4, 3.0, 2.5, 0.9]][mini(cam_mode, 2)]
+		var dist: float = 9.0 if P.ko > 0.0 else float(prm[0]) + fx.dist_extra * [0.75, 0.55, 0.7][mini(cam_mode, 2)]
 		var hgt: float = 5.0 if P.ko > 0.0 else float(prm[1]) + fx.height_off
 		var fd := -f if back else f
 		var cp := Vector2(tp.x, tp.z) - fd * dist
@@ -1263,7 +1280,9 @@ func _follow_cam(dt: float) -> void:
 		cam.global_position = Vector3(cp.x, cam_h, cp.y) + jitter
 		cam.look_at(Vector3(tp.x + fd.x * float(prm[2]), tp.y + float(prm[3]), tp.z + fd.y * float(prm[2])))
 	# speed effects: drift roll and shake, applied in the camera's own frame
-	var sk := 0.45 if bumper else 1.0
+	if bumper:
+		bump_was = true
+	var sk := 0.3 if bumper else 1.0
 	var cb := cam.global_basis.orthonormalized()
 	cam.global_position += cb * fx.shake_pos * sk
 	var roll: float = fx.roll * (0.5 if bumper else 1.0) * (-1.0 if back else 1.0)
