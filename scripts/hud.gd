@@ -968,60 +968,116 @@ func RR(x: float, y: float, w: float, h: float, col: Color, border := Color(0, 0
 		sb.set_border_width_all(int(maxf(1.0, bw * u)))
 	draw_style_box(sb, Rect2(x * u, y * u, w * u, h * u))
 
+## Filled circle with an ink outline.
+func _ic(c: Vector2, r: float, col: Color, ink := 1.3) -> void:
+	draw_circle(c, r + ink * u, INKC)
+	draw_circle(c, r, col)
+
+## Filled polygon with an ink outline.
+func _ip(pts: PackedVector2Array, col: Color, ink := 2.4) -> void:
+	var loop := pts.duplicate()
+	loop.append(pts[0])
+	loop.append(pts[1])
+	draw_polyline(loop, INKC, ink * u)
+	draw_colored_polygon(pts, col)
+
+## Item icons, cel style: bold shapes, ink outlines, a white highlight on each.
 func icon(it: String, cx: float, cy: float, s: float) -> void:
 	var c := Vector2(cx, cy) * u
 	var k := s * u
+	var white := Color.WHITE
 	match it:
 		"rocket":
-			var pts := PackedVector2Array([c + Vector2(0.45, -0.45) * k, c + Vector2(-0.3, 0.05) * k, c + Vector2(-0.05, 0.3) * k])
-			draw_colored_polygon(pts, Color("ff8a2a"))
-			draw_polyline(PackedVector2Array([pts[0], pts[1], pts[2], pts[0]]), INKC, 1.5 * u)
-			draw_circle(c + Vector2(-0.3, 0.32) * k, 0.12 * k, Color("5cc25c"))
-			draw_circle(c + Vector2(-0.38, 0.2) * k, 0.1 * k, Color("5cc25c"))
+			# carrot pointing up-right, leafy tail, jet flame
+			var d := Vector2(0.72, -0.7).normalized()
+			var n := Vector2(-d.y, d.x)
+			_ip(PackedVector2Array([c - d * 0.22 * k + n * 0.1 * k, c - d * 0.5 * k, c - d * 0.22 * k - n * 0.1 * k]), Color("ffd23f"))
+			for sg: float in [-1.0, 1.0]:
+				_ip(PackedVector2Array([c - d * 0.1 * k, c - d * 0.34 * k + n * sg * 0.3 * k, c - d * 0.26 * k + n * sg * 0.08 * k]), Color("4fc25a"))
+			_ip(PackedVector2Array([c + d * 0.5 * k, c - d * 0.16 * k + n * 0.2 * k, c - d * 0.24 * k, c - d * 0.16 * k - n * 0.2 * k]), Color("ff8a2a"))
+			draw_line(c + d * 0.3 * k - n * 0.03 * k, c - d * 0.05 * k - n * 0.1 * k, white, 1.4 * u)
+			draw_circle(c + d * 0.12 * k + n * 0.05 * k, 0.045 * k, INKC)
 		"saw":
 			var pts := PackedVector2Array()
-			for i in 24:
-				var a := i / 24.0 * TAU
-				pts.append(c + Vector2(cos(a), sin(a)) * k * (0.45 if i % 2 == 0 else 0.33))
-			draw_colored_polygon(pts, Color("e8e4f0"))
-			pts.append(pts[0])
-			draw_polyline(pts, INKC, 1.5 * u)
-			draw_circle(c, 0.12 * k, Color("6f6482"))
+			var rot: float = race.t * 6.0
+			for i in 10:
+				var a0 := rot + i / 10.0 * TAU
+				pts.append(c + Vector2(cos(a0), sin(a0)) * k * 0.3)
+				pts.append(c + Vector2(cos(a0 + 0.5), sin(a0 + 0.5)) * k * 0.46)
+			_ip(pts, Color("eeeaf6"))
+			draw_circle(c, 0.24 * k, Color("b6afc9"))
+			draw_arc(c, 0.19 * k, rot, rot + 1.4, 8, white, 1.4 * u)
+			_ic(c, 0.1 * k, Color("ff3355"))
+			draw_circle(c, 0.035 * k, white)
 		"mine":
 			for i in 8:
-				var a := i / 8.0 * TAU
-				draw_line(c, c + Vector2(cos(a), sin(a)) * k * 0.45, Color("4a4458"), 2.5 * u)
-			draw_circle(c, 0.28 * k, Color("5b5368"))
-			draw_circle(c + Vector2(0, -0.32) * k, 0.09 * k, Color("ff3355"))
+				var a := i / 8.0 * TAU + 0.39
+				var d := Vector2(cos(a), sin(a))
+				var n := Vector2(-d.y, d.x)
+				_ip(PackedVector2Array([c + d * 0.48 * k, c + d * 0.24 * k + n * 0.07 * k, c + d * 0.24 * k - n * 0.07 * k]), Color("e8e4f2"), 2.0)
+			_ic(c, 0.29 * k, Color("3d3758"))
+			draw_rect(Rect2(c + Vector2(-0.28, 0.06) * k, Vector2(0.56, 0.08) * k), Color("ff3355"))
+			draw_circle(c + Vector2(-0.12, -0.14) * k, 0.05 * k, white)
+			for sx: float in [-1.0, 1.0]:
+				draw_circle(c + Vector2(sx * 0.1, -0.02) * k, 0.06 * k, white)
+				draw_circle(c + Vector2(sx * 0.09, -0.01) * k, 0.03 * k, INKC)
+				draw_line(c + Vector2(sx * 0.18, -0.12) * k, c + Vector2(sx * 0.03, -0.06) * k, INKC, 1.6 * u)
+			_ic(c + Vector2(0, -0.36) * k, 0.07 * k, Color("ff3355") if int(race.t * 3.0) % 2 == 0 else Color("8a1830"))
 		"slime":
-			draw_set_transform(c, 0, Vector2(1, 0.45))
-			draw_circle(Vector2.ZERO, 0.45 * k, Color("86e65f"))
-			draw_set_transform(Vector2.ZERO)
-			draw_circle(c + Vector2(-0.12, -0.04) * k, 0.06 * k, INKC)
-			draw_circle(c + Vector2(0.12, -0.04) * k, 0.06 * k, INKC)
+			var g := Color("7be04f")
+			for pass_i in 2:
+				for b in [[Vector2(0, 0.14), 0.44, 0.42], [Vector2(-0.3, 0.2), 0.2, 0.5], [Vector2(0.32, 0.2), 0.18, 0.5]]:
+					draw_set_transform(c + b[0] * k, 0, Vector2(1, b[2]))
+					draw_circle(Vector2.ZERO, b[1] * k + (1.3 * u if pass_i == 0 else 0.0), INKC if pass_i == 0 else g)
+				draw_set_transform(Vector2.ZERO)
+				draw_circle(c + Vector2(0, -0.04) * k, 0.24 * k + (1.3 * u if pass_i == 0 else 0.0), INKC if pass_i == 0 else Color("96ee62"))
+			draw_circle(c + Vector2(-0.1, -0.16) * k, 0.05 * k, white)
+			for sx: float in [-1.0, 1.0]:
+				draw_circle(c + Vector2(sx * 0.09, -0.03) * k, 0.055 * k, white)
+				draw_circle(c + Vector2(sx * 0.09, -0.02) * k, 0.03 * k, INKC)
 		"boost":
-			draw_rect(Rect2(c + Vector2(-0.04, 0.0) * k, Vector2(0.08, 0.45) * k), Color("fff7e8"))
-			draw_circle(c + Vector2(0, -0.12) * k, 0.3 * k, Color("ff6fa8"))
-			draw_arc(c + Vector2(0, -0.12) * k, 0.17 * k, 0, 4.5, 12, Color.WHITE, 2.0 * u)
+			# swirly lollipop with speed lines
+			draw_line(c + Vector2(0, 0.1) * k, c + Vector2(0, 0.48) * k, INKC, 4.0 * u)
+			draw_line(c + Vector2(0, 0.1) * k, c + Vector2(0, 0.47) * k, Color("fff7e8"), 2.0 * u)
+			_ic(c + Vector2(0, -0.12) * k, 0.3 * k, Color("ff6fa8"))
+			draw_arc(c + Vector2(0, -0.12) * k, 0.19 * k, race.t * 4.0, race.t * 4.0 + 4.4, 12, white, 2.2 * u)
+			draw_arc(c + Vector2(0, -0.12) * k, 0.08 * k, race.t * 4.0 + 2.0, race.t * 4.0 + 6.0, 8, white, 2.0 * u)
+			for i in 3:
+				draw_line(c + Vector2(-0.5, -0.24 + i * 0.13) * k, c + Vector2(-0.36, -0.24 + i * 0.13) * k, Color("ffe36e"), 1.6 * u)
 		"beehive":
-			# a striped honey-yellow hive with a little door
-			for r in 3:
-				var w := (0.42 - absf(float(r) - 1.0) * 0.08) * k
-				var y := (-0.26 + r * 0.22) * k
-				draw_rect(Rect2(c + Vector2(-w, y), Vector2(w * 2.0, 0.2 * k)), Color("ffc93c") if r % 2 == 0 else Color("e8a020"))
-			draw_rect(Rect2(c + Vector2(-0.09, 0.08) * k, Vector2(0.18, 0.12) * k), INKC)
+			for pass_i in 2:
+				for r in 3:
+					var w := (0.42 - absf(float(r) - 1.0) * 0.08) * k
+					var y := (-0.26 + r * 0.22) * k
+					var rc := Rect2(c + Vector2(-w, y), Vector2(w * 2.0, 0.2 * k))
+					if pass_i == 0:
+						draw_rect(rc.grow(1.3 * u), INKC)
+					else:
+						draw_rect(rc, Color("ffc93c") if r % 2 == 0 else Color("e8a020"))
+			draw_circle(c + Vector2(0, 0.14) * k, 0.07 * k, INKC)
+			draw_line(c + Vector2(-0.26, -0.2) * k, c + Vector2(-0.1, -0.2) * k, white, 1.6 * u)
 			_bee_icon(c + Vector2(0.36, -0.32) * k, 0.5 * k / 22.0)
 		"fakebox":
 			var bs := 0.36 * k
-			draw_rect(Rect2(c - Vector2(bs, bs), Vector2(bs, bs) * 2.0), Color.from_hsv(fmod(race.t * 0.25, 1.0), 0.5, 1.0))
-			draw_rect(Rect2(c - Vector2(bs, bs), Vector2(bs, bs) * 2.0), INKC, false, 1.5 * u)
-			draw_line(c + Vector2(0.18, -0.3) * k, c + Vector2(0.02, -0.05) * k, Color("fff36e"), 2.0 * u)
-			draw_line(c + Vector2(0.02, -0.05) * k, c + Vector2(0.22, -0.05) * k, Color("fff36e"), 2.0 * u)
-			draw_line(c + Vector2(0.22, -0.05) * k, c + Vector2(0.05, 0.3) * k, Color("fff36e"), 2.0 * u)
+			var rc := Rect2(c - Vector2(bs, bs), Vector2(bs, bs) * 2.0)
+			draw_rect(rc.grow(1.4 * u), INKC)
+			draw_rect(rc, Color.from_hsv(fmod(race.t * 0.25, 1.0), 0.5, 1.0))
+			draw_rect(Rect2(rc.position + Vector2(0.06, 0.06) * k, Vector2(0.2, 0.07) * k), Color(1, 1, 1, 0.8))
+			var bolt := PackedVector2Array([c + Vector2(0.12, -0.3) * k, c + Vector2(-0.14, 0.02) * k, c + Vector2(0.0, 0.02) * k, c + Vector2(-0.1, 0.3) * k, c + Vector2(0.18, -0.06) * k, c + Vector2(0.03, -0.06) * k])
+			var loop := bolt.duplicate()
+			loop.append(bolt[0])
+			draw_polyline(loop, INKC, 2.6 * u)
+			draw_colored_polygon(PackedVector2Array([bolt[0], bolt[1], bolt[2], bolt[5]]), Color("fff36e"))
+			draw_colored_polygon(PackedVector2Array([bolt[2], bolt[3], bolt[4], bolt[5]]), Color("fff36e"))
 		"shield":
-			draw_circle(c, 0.4 * k, Color("7fd6ff"))
-			draw_circle(c, 0.33 * k, Color("b9ecff"))
-			draw_circle(c + Vector2(-0.14, -0.14) * k, 0.08 * k, Color.WHITE)
+			draw_circle(c, 0.42 * k + 1.3 * u, INKC)
+			draw_circle(c, 0.42 * k, Color("7fd6ff"))
+			draw_circle(c, 0.33 * k, Color("c8eeff"))
+			draw_arc(c, 0.37 * k, 0, TAU, 20, white, 1.6 * u)
+			draw_set_transform(c + Vector2(-0.14, -0.16) * k, -0.7, Vector2(1, 0.55))
+			draw_circle(Vector2.ZERO, 0.11 * k, white)
+			draw_set_transform(Vector2.ZERO)
+			draw_circle(c + Vector2(0.13, 0.16) * k, 0.035 * k, white)
 
 # ------------------------------------------------------------------ draw
 # ------------------------------------------------------------------ carrot lock-on

@@ -122,6 +122,8 @@ func _ready() -> void:
 		for a in uargs:
 			if a.begins_with("--menushot="):
 				add_child(load("res://tools/lobbyshot.gd").new())
+			if a.begins_with("--fxtest="):
+				add_child.call_deferred(load("res://tools/fx_test.gd").new())
 			if a.begins_with("--beetest="):
 				add_child.call_deferred(load("res://tools/bee_test.gd").new())
 			if a.begins_with("--treetest="):
@@ -597,9 +599,11 @@ func _fire(k: Kart, it: String, aim_d: int, forced_target: Kart, pid: int) -> vo
 				target = rocket_target(k, back)
 			target_slot = target.idx if target else -1
 			_spawn_proj("rocket", k.pos + f * 1.5 * sg, k.z + 0.75, fa, fwd_v + 28.75, k, 7.0, {"target": target, "dir": int(sg), "seg": k.seg, "pid": pid})
+			gore.impact(Vector3(k.pos.x + f.x * 1.2 * sg, k.z + 0.8, k.pos.y + f.y * 1.2 * sg), Color("ff9a3c"), 2.2)
 			if loud: Sfx.play("fire")
 		"saw":
 			_spawn_proj("saw", k.pos + f * 1.5 * sg, k.z + 0.5, fa, fwd_v + 25.0, k, 4.5, {"pid": pid})
+			gore.impact(Vector3(k.pos.x + f.x * 1.2 * sg, k.z + 0.6, k.pos.y + f.y * 1.2 * sg), Color("d8d4ea"), 2.0)
 			if loud: Sfx.play("fire")
 		"mine", "slime", "fakebox":
 			var life := 35.0 if it == "slime" else 45.0
@@ -611,6 +615,7 @@ func _fire(k: Kart, it: String, aim_d: int, forced_target: Kart, pid: int) -> vo
 		"boost":
 			k.boost = 2.2
 			k.boost_col = Color("ff9a3c")
+			gore.pop(Vector3(k.pos.x - f.x, k.z + 0.6, k.pos.y - f.y), Color("ff6fa8"), 3.4)
 			if k.is_player:
 				Sfx.play("boost")
 				Sfx.play("whoosh", 0.8)
@@ -634,10 +639,12 @@ func _fire(k: Kart, it: String, aim_d: int, forced_target: Kart, pid: int) -> vo
 				hit += 1
 				if o.is_player:
 					msg("BEE SWARM! Buzz off!", Color("ffd23f"), 3.0)
+			gore.pop(Vector3(k.pos.x, k.z + 1.0, k.pos.y), Color("ffd23f"), 3.2)
 			if k.is_player:
 				Sfx.play("buzz")
 				msg("Beehive! %d kart%s swarmed" % [hit, "" if hit == 1 else "s"], Color("ffd23f"))
 		"shield":
+			gore.ring(Vector3(k.pos.x, k.z, k.pos.y), Color("7fd6ff"), 4.5)
 			k.shield = 10.0
 			if k.is_player: Sfx.play("shield")
 	if online() and not remote:
@@ -679,6 +686,7 @@ func net_box(i: int) -> void:
 		b.t = 3.0
 		b.node.visible = false
 		gore.sparkle(b.pos, 16)
+		gore.pop(b.pos, Color("ffe36e"))
 
 func net_kill(a: int, b: int) -> void:
 	for pid in [a, b]:
@@ -705,6 +713,7 @@ func hit_kart(k: Kart, p: Dictionary, forced := false) -> bool:
 	if k.shield > 0.0:
 		k.shield = 0.0
 		gore.sparkle(Vector3(k.pos.x, k.z + 1.0, k.pos.y), 24, [Color("b4ebff"), Color.WHITE])
+		gore.pop(Vector3(k.pos.x, k.z + 1.0, k.pos.y), Color("7fd6ff"), 4.0)
 		if k.is_player:
 			Sfx.play("shield")
 			msg("Blocked!", Color("9fe3ff"))
@@ -715,6 +724,7 @@ func hit_kart(k: Kart, p: Dictionary, forced := false) -> bool:
 	if p.type == "slime":
 		if not k.puppet:
 			k.spin = 1.1
+		gore.goo(Vector3(k.pos.x, k.z + 0.5, k.pos.y))
 		if k.is_player:
 			Sfx.play("boing")
 			msg("Slimed!", Color("a6ff7a"))
@@ -737,6 +747,9 @@ func zap_kart(k: Kart, by: Kart) -> void:
 		k.drift_tier = 0
 	var p3 := Vector3(k.pos.x, k.z + 0.8, k.pos.y)
 	gore.sparkle(p3, 30, [Color("7fd6ff"), Color("fff6a0"), Color.WHITE])
+	gore.zap(p3, Color("7fd6ff"), 4.5)
+	gore.zap(p3, Color("fff36e"), 3.0)
+	gore.ring(p3 - Vector3(0, 0.7, 0), Color("7fd6ff"), 5.0)
 	var v := 1.0 if k.is_player else vol_at(k.pos)
 	if v > 0.05:
 		Sfx.play("zap", v)
@@ -761,6 +774,9 @@ func splat_kart(k: Kart, by: Kart, type: String, dir_a: float) -> void:
 	gore.splat(p3, k.sp, dir_a)
 	if type == "rocket" or type == "mine":
 		gore.explosion(p3)
+	else:
+		gore.impact(p3, Color("ff5a6a") if gore.level > 0 else Color("ffe36e"), 4.0)
+		gore.ring(p3 - Vector3(0, 0.7, 0), Color.WHITE, 4.5)
 	var v := 1.0 if k.is_player else vol_at(k.pos)
 	if v > 0.05:
 		Sfx.play("splat", v)
@@ -934,6 +950,8 @@ func _process(dt: float) -> void:
 		if k.stun > 0.0 and k.ko <= 0.0 and randf() < dt * 30.0:
 			var sp3 := Vector3(k.pos.x, k.z + 0.5, k.pos.y) + Vector3(randf_range(-0.8, 0.8), randf_range(0.0, 1.1), randf_range(-0.8, 0.8))
 			gore.spark(sp3, Color("7fd6ff") if randf() < 0.6 else Color("fff6a0"))
+			if randf() < 0.12:
+				gore.zap(sp3, Color("fff36e") if randf() < 0.5 else Color("7fd6ff"), 1.4)
 	if player and player.stun > 0.0 and randf() < dt * 3.0:
 		Sfx.play("zap", 0.35)
 	# bees buzzing in your ears
@@ -1036,8 +1054,15 @@ func _update_projectiles(dt: float) -> void:
 			else:
 				aim_pt = world.P[(best + 10 * int(p.dir) + N) % N]
 			p.a += clampf(Kart.adiff(p.a, atan2(aim_pt.y - p.pos.y, aim_pt.x - p.pos.x)), -4.0 * dt, 4.0 * dt)
-			if randf() < 0.9:
-				gore.spark(Vector3(p.pos.x, p.y, p.pos.y) - Vector3(cos(p.a), 0, sin(p.a)) * 0.6, Color("ffdc5a") if randf() < 0.5 else Color("ff8c3c"))
+			p["trail"] = p.get("trail", 0.0) + dt
+			var tail := Vector3(p.pos.x, p.y, p.pos.y) - Vector3(cos(p.a), 0, sin(p.a)) * 0.9
+			while p.trail > 0.035:
+				p.trail -= 0.035
+				var jit := Vector3(randf_range(-0.12, 0.12), randf_range(-0.1, 0.12), randf_range(-0.12, 0.12))
+				if randi() % 3 == 0:
+					gore.puff(tail + jit, Vector3(0, 0.8, 0), Color("ffb347") if randf() < 0.5 else Color("ffe65a"), 0.42, 0.2)
+				else:
+					gore.puff(tail + jit, Vector3(0, 1.2, 0), Color("f4f0fa"), randf_range(0.4, 0.62), 0.55, 0.5, true)
 		if p.speed > 0.0:
 			p.pos += Vector2(cos(p.a), sin(p.a)) * p.speed * dt
 			var nn := world.nearest_local(p.pos, best, 6)
@@ -1103,6 +1128,31 @@ func _update_projectiles(dt: float) -> void:
 		node.rotation.y = atan2(-cos(p.a), -sin(p.a))
 		if p.type == "saw":
 			node.get_child(0).rotation.y += dt * 25.0
+			# grinding sparks thrown backwards off the ground
+			if p.speed > 0.0 and randf() < dt * 45.0:
+				var bk := -Vector2(cos(p.a), sin(p.a))
+				gore._add(Vector3(p.pos.x, p.y - 0.4, p.pos.y), Vector3(bk.x * randf_range(4, 9) + randf_range(-3, 3), randf_range(2, 6), bk.y * randf_range(4, 9) + randf_range(-3, 3)), 3, Color("ffe680") if randf() < 0.6 else Color.WHITE, 0.09, 0.3)
+		elif p.type == "rocket":
+			var fl: Node3D = node.get_child(0).get_node("Flame")
+			fl.scale = Vector3(1.0 + sin(t * 47.0) * 0.18, 1.0 + cos(t * 39.0) * 0.18, 1.0 + sin(t * 61.0) * 0.3)
+			node.get_child(0).rotation.z = sin(t * 9.0) * 0.12
+		elif p.type == "mine":
+			# the light blinks faster the longer it has been armed; a red warning ring pulses out
+			var lt: MeshInstance3D = node.get_child(0).get_node("Light")
+			var on := fmod(p.t * 2.5, 1.0) < 0.5
+			lt.material_override.set_shader_parameter("albedo", Color("ff3355") if on else Color("6a1024"))
+			lt.scale = Vector3.ONE * (1.25 if on else 0.9)
+			if p.speed <= 0.0:
+				var ph := fmod(p.t, 1.6)
+				if ph < dt:
+					gore.ring(Vector3(p.pos.x, p.y, p.pos.y), Color("ff3355"), 3.4, 0.5)
+		elif p.type == "slime":
+			# wobbles like jelly, with the odd bubble popping
+			var wob := sin(p.t * 5.0) * 0.07
+			node.get_child(0).scale = Vector3(1.0 + wob, 1.0 - wob * 1.6, 1.0 + wob)
+			node.get_child(0).get_node("Head").position.y = sin(p.t * 3.1) * 0.03
+			if p.speed <= 0.0 and randf() < dt * 1.2:
+				gore.puff(Vector3(p.pos.x + randf_range(-0.6, 0.6), p.y + 0.15, p.pos.y + randf_range(-0.6, 0.6)), Vector3(0, 1.6, 0), Color("c4f89a"), randf_range(0.14, 0.24), 0.45, 0.4)
 		elif p.type == "fakebox":
 			# spins the opposite way to real boxes, same colour cycling
 			var bx: MeshInstance3D = node.get_child(0).get_node("Box")
@@ -1137,6 +1187,7 @@ func _update_boxes(dt: float) -> void:
 				b.t = 3.0
 				b.node.visible = false
 				gore.sparkle(bp, 16)
+				gore.pop(bp, Color("ffe36e"))
 				if online():
 					net.send_box(bi)
 				if k.free_slot() >= 0 and k.roulette <= 0.0:

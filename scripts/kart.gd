@@ -162,11 +162,8 @@ func setup(r: Node, w: WorldGen, species: Dictionary, player: bool, slot: int) -
 	sm.radius = 1.25
 	sm.height = 2.5
 	shield_mesh.mesh = sm
-	var mat := StandardMaterial3D.new()
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.albedo_color = Color(0.6, 0.88, 1.0, 0.28)
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var mat := ShaderMaterial.new()
+	mat.shader = preload("res://shaders/bubble.gdshader")
 	shield_mesh.material_override = mat
 	shield_mesh.position.y = 0.75
 	shield_mesh.visible = false

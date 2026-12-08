@@ -18,12 +18,19 @@ var p_pos := PackedVector3Array()
 var p_vel := PackedVector3Array()
 var p_life := PackedFloat32Array()
 var p_size := PackedFloat32Array()
-var p_type := PackedByteArray()   # 0 blood, 1 gib, 2 eye, 3 spark, 4 confetti, 5 fire, 6 splash
+var p_type := PackedByteArray()   # 0 blood, 1 gib, 2 eye, 3 spark, 4 confetti, 5 fire, 6 splash, 7 puff, 8 smoke (rises)
 var p_col := PackedColorArray()
 var count := 0
 var mm_cube: MultiMesh
 var mm_ball: MultiMesh
 var mm_dec: MultiMesh
+var mm_puff: MultiMesh
+const MAX_PUFF := 260
+# anime impact sprites: 0 = hit star, 1 = electric burst, 2 = ground shockwave ring
+var mm_fx: Array[MultiMesh] = []
+const MAX_FX := 28
+var fx: Array = []                # [kind, pos, size0, size1, life, max_life, colour, roll]
+const INKC := Color("2a1830")
 var dec_n := 0
 var dec_cells := {}
 
@@ -37,6 +44,18 @@ func setup(r: Node, w: WorldGen) -> void:
 	ball.radius = 0.5; ball.height = 1.0; ball.radial_segments = 8; ball.rings = 4
 	mm_cube = _mm(cube, MAX_P, true)
 	mm_ball = _mm(ball, 64, true)
+	var pb := SphereMesh.new()
+	pb.radius = 0.5; pb.height = 1.0; pb.radial_segments = 10; pb.rings = 5
+	mm_puff = _mm_shader(pb, MAX_PUFF, preload("res://shaders/fx_puff.gdshader"), {})
+	var quad := QuadMesh.new()
+	quad.size = Vector2(1, 1)
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(1, 1)
+	mm_fx = [
+		_mm_shader(quad, MAX_FX, preload("res://shaders/fx_star.gdshader"), {}),
+		_mm_shader(quad, MAX_FX, preload("res://shaders/fx_star.gdshader"), {"spikes": 14.0, "sharp": 9.0, "inner": 0.16}),
+		_mm_shader(plane, MAX_FX, preload("res://shaders/fx_ring.gdshader"), {}),
+	]
 	var disc := CylinderMesh.new()
 	disc.top_radius = 1.0; disc.bottom_radius = 1.0; disc.height = 0.01; disc.radial_segments = 10; disc.rings = 1
 	mm_dec = _mm(disc, MAX_D, false)
@@ -66,7 +85,27 @@ func _mm(mesh: Mesh, n: int, lit: bool) -> MultiMesh:
 	add_child(mi)
 	return mm
 
+func _mm_shader(mesh: Mesh, n: int, shader: Shader, params: Dictionary) -> MultiMesh:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = mesh
+	mm.instance_count = n
+	mm.visible_instance_count = 0
+	var mi := MultiMeshInstance3D.new()
+	mi.multimesh = mm
+	var mat := ShaderMaterial.new()
+	mat.shader = shader
+	for k in params:
+		mat.set_shader_parameter(k, params[k])
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.extra_cull_margin = 500.0
+	add_child(mi)
+	return mm
+
 func reset() -> void:
+	fx.clear()
 	count = 0
 	dec_n = 0
 	dec_cells.clear()
@@ -87,11 +126,60 @@ func sparkle(p: Vector3, n: int, cols: Array = CONF) -> void:
 		var s := randf_range(2.5, 7.5)
 		_add(p, Vector3(cos(a) * s, randf_range(-3, 7), sin(a) * s), 3, cols[i % cols.size()], 0.14, randf_range(0.4, 0.7))
 
+## A cel smoke/fire ball. inky: 0 = glowing (fire), 1 = dark-rimmed (smoke). rises: drifts upward.
+func puff(p: Vector3, v: Vector3, col: Color, size: float, life: float, inky := 0.0, rises := false) -> void:
+	col.a = inky
+	_add(p, v, 8 if rises else 7, col, size, life)
+
+func _sprite(kind: int, p: Vector3, s0: float, s1: float, life: float, col: Color) -> void:
+	if fx.size() >= MAX_FX * 2:
+		return
+	fx.append([kind, p, s0, s1, life, life, col, randf() * TAU])
+
+## Anime hit spark: a spiky star that snaps out and hollows away.
+func impact(p: Vector3, col: Color, size := 2.4) -> void:
+	_sprite(0, p, size * 0.35, size, 0.22, col)
+
+## Electric burst: lots of thin needles.
+func zap(p: Vector3, col: Color, size := 3.2) -> void:
+	_sprite(1, p, size * 0.5, size, 0.2, col)
+
+## Shockwave ring spreading over the ground.
+func ring(p: Vector3, col: Color, size := 4.0, life := 0.35) -> void:
+	_sprite(2, p + Vector3(0, 0.08, 0), size * 0.2, size, life, col)
+
+## Layered cel explosion: flash star, shockwave, white-hot core, fire, then smoke.
 func explosion(p: Vector3, n := 26) -> void:
-	for i in n:
+	var k := clampf(n / 26.0, 0.45, 1.2)
+	impact(p, Color("ffd23f"), 4.2 * k)
+	ring(p - Vector3(0, 0.25, 0), Color("ffb347"), 6.0 * k)
+	puff(p, Vector3.ZERO, Color.WHITE, 1.5 * k, 0.16)
+	for i in int(7 * k):
 		var a := randf() * TAU
-		var s := randf() * 10.0
-		_add(p, Vector3(cos(a) * s, randf() * 10.0, sin(a) * s), 5, [Color("ffe65a"), Color("ff963c"), Color("ff503c")][i % 3], randf_range(0.25, 0.6), randf_range(0.35, 0.7))
+		var s := randf_range(1.5, 5.0) * k
+		puff(p, Vector3(cos(a) * s, randf_range(1.0, 4.5), sin(a) * s), [Color("ffe65a"), Color("ff9a3c"), Color("ff5a3c")][i % 3], randf_range(0.7, 1.15) * k, randf_range(0.28, 0.45))
+	for i in int(6 * k):
+		var a := randf() * TAU
+		var s := randf_range(2.0, 4.5) * k
+		puff(p + Vector3(0, 0.3, 0), Vector3(cos(a) * s, randf_range(1.5, 3.5), sin(a) * s), Color("5a5470") if i % 2 == 0 else Color("7d7694"), randf_range(0.7, 1.2) * k, randf_range(0.6, 0.95), 1.0, true)
+	for i in int(n * 0.6):
+		var a := randf() * TAU
+		var s := randf_range(8.0, 17.0)
+		_add(p, Vector3(cos(a) * s, randf_range(1.0, 9.0), sin(a) * s), 3, Color("ffe65a") if i % 2 == 0 else Color.WHITE, 0.12, randf_range(0.25, 0.45))
+
+## Gooey splat (slime puddle hit).
+func goo(p: Vector3) -> void:
+	impact(p, Color("86e65f"), 3.0)
+	ring(p - Vector3(0, 0.3, 0), Color("86e65f"), 4.0)
+	for i in 9:
+		var a := randf() * TAU
+		var s := randf_range(2.0, 6.0)
+		puff(p, Vector3(cos(a) * s, randf_range(3.0, 7.0), sin(a) * s), Color("86e65f") if i % 3 else Color("c4f89a"), randf_range(0.25, 0.5), randf_range(0.35, 0.6), 0.6)
+
+## Small pop used for pickups, blocks and the like: star + ring + streaks.
+func pop(p: Vector3, col: Color, size := 2.6) -> void:
+	impact(p, col, size)
+	ring(p - Vector3(0, 0.6, 0), col, size * 1.3, 0.3)
 
 func splash(p: Vector3) -> void:
 	for i in 30:
@@ -193,11 +281,13 @@ func _process(dt: float) -> void:
 		var t := p_type[i]
 		var pp := p_pos[i]
 		var vv := p_vel[i]
-		if t == 3 or t == 5:
+		if t == 3 or t == 5 or t == 7 or t == 8:
 			pp += vv * dt
-			vv *= 1.0 - 2.5 * dt
+			vv *= 1.0 - (4.5 if t >= 7 else 2.5) * dt
 			if t == 5:
 				vv.y += 10.0 * dt
+			elif t == 8:
+				vv.y += 6.0 * dt
 			p_pos[i] = pp
 			p_vel[i] = vv
 			i -= 1
@@ -237,12 +327,29 @@ func _process(dt: float) -> void:
 	# upload
 	var nc := 0
 	var nb := 0
+	var np := 0
 	for j in count:
 		var s := p_size[j]
 		var t := p_type[j]
 		if t == 3 or t == 4 or t == 5:
 			s *= clampf(p_life[j] * 3.0, 0.2, 1.0)
 		var xf := Transform3D(Basis().scaled(Vector3(s, s, s)), p_pos[j])
+		if t >= 7:
+			if np < MAX_PUFF:
+				var ps := p_size[j] * clampf(p_life[j] * (5.0 if t == 7 else 2.2), 0.0, 1.0)
+				mm_puff.set_instance_transform(np, Transform3D(Basis().scaled(Vector3(ps, ps, ps)), p_pos[j]))
+				mm_puff.set_instance_color(np, p_col[j])
+				np += 1
+			continue
+		if t == 3:
+			# sparks stretch into streaks along the way they fly
+			var v := p_vel[j]
+			var sp := v.length()
+			if sp > 1.0:
+				var d := v / sp
+				var side := d.cross(Vector3.UP)
+				side = side.normalized() if side.length_squared() > 0.001 else Vector3.RIGHT
+				xf = Transform3D(Basis(side * s * 0.6, side.cross(d) * s * 0.6, d * s * clampf(sp * 0.35, 1.0, 6.0)), p_pos[j])
 		if t == 2 and nb < 64:
 			mm_ball.set_instance_transform(nb, xf)
 			mm_ball.set_instance_color(nb, Color.WHITE)
@@ -253,6 +360,31 @@ func _process(dt: float) -> void:
 			nc += 1
 	mm_cube.visible_instance_count = nc
 	mm_ball.visible_instance_count = nb
+	mm_puff.visible_instance_count = np
+	# impact sprites: stars face the camera, rings lie on the ground
+	var cb: Basis = race.cam.global_basis if race.cam else Basis()
+	var ns := [0, 0, 0]
+	var e := fx.size() - 1
+	while e >= 0:
+		fx[e][4] -= dt
+		if fx[e][4] <= 0.0:
+			fx.remove_at(e)
+		e -= 1
+	for f in fx:
+		var kind: int = f[0]
+		if ns[kind] >= MAX_FX:
+			continue
+		var tt: float = 1.0 - f[4] / f[5]
+		var ease := 1.0 - pow(1.0 - tt, 3.0)
+		var sz: float = lerpf(f[2], f[3], ease)
+		var b := Basis(Vector3.UP, f[7]) * Basis.from_scale(Vector3(sz, 1, sz)) if kind == 2 else cb * Basis(Vector3(0, 0, 1), f[7]) * Basis.from_scale(Vector3(sz, sz, 1))
+		var col: Color = f[6]
+		col.a = tt
+		mm_fx[kind].set_instance_transform(ns[kind], Transform3D(b, f[1]))
+		mm_fx[kind].set_instance_color(ns[kind], col)
+		ns[kind] += 1
+	for kk in 3:
+		mm_fx[kk].visible_instance_count = ns[kk]
 
 func _kill(i: int) -> void:
 	count -= 1
