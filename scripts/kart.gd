@@ -489,7 +489,7 @@ func _drift(dt: float, inp: Dictionary, thr: float, st: float, surf: int) -> voi
 			if drift_tier > 0 or randf() < 0.35:
 				# streaks fly up and back off the tyre
 				var sp0 := Vector3(pos.x, z + 0.12, pos.y) - back + sideways * sgn
-				race.gore._add(sp0, -back * randf_range(3, 8) + sideways * sgn * randf_range(1, 4) + Vector3(0, randf_range(3, 7), 0), 3, col if randf() < 0.75 else Color.WHITE, 0.09 + 0.02 * drift_tier, randf_range(0.2, 0.4))
+				race.gore._add(sp0, -back * randf_range(3, 8) + sideways * sgn * randf_range(1, 4) + Vector3(0, randf_range(3, 7), 0), 3, col if randf() < 0.75 else Color.WHITE, (0.09 + 0.02 * drift_tier) * randf_range(0.6, 1.6), randf_range(0.2, 0.45))
 				if drift_tier > 0 and randf() < 0.1:
 					race.gore.impact(sp0 + Vector3(0, 0.1, 0), col, 0.9)
 
@@ -738,6 +738,8 @@ func _update_trails() -> void:
 			var fl := 1.0 + sin(race.t * 53.0 + k * 2.0) * 0.16
 			j.scale = Vector3(fl, 2.0 - fl, (0.85 + 0.3 * sin(race.t * 37.0 + k)) * clampf(0.7 + boost * 0.5, 0.7, 1.4))
 			jet_mats[k].set_shader_parameter("albedo", boost_col)
+	if boosting and not hide_own:
+		g.halo(here - fwd * 1.35 + Vector3(0, 0.4, 0), boost_col, 2.6 + sin(race.t * 31.0) * 0.3, 0.55)
 	if boosting and not was_boost:
 		g.impact(here - fwd * 1.1 + Vector3(0, 0.45, 0), boost_col.lightened(0.2), 2.6)
 		g.ring(here - fwd * 0.9, boost_col.lightened(0.3), 3.6, 0.3)

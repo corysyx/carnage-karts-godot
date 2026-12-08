@@ -37,6 +37,9 @@ var skid_n := 0
 const MAX_SKID := 420
 var mm_puff: MultiMesh
 var mm_flame: MultiMesh           # fire puffs (inky = 0) use the flame drawing instead of the cloud
+var mm_glow: MultiMesh            # additive light halos
+const MAX_GLOW := 420
+var halos: Array = []             # one-frame halos asked for by other code: [pos, colour, size]
 const MAX_PUFF := 260
 # anime impact sprites: 0 = hit star, 1 = electric burst, 2 = ground shockwave ring
 var mm_fx: Array[MultiMesh] = []
@@ -73,6 +76,10 @@ func setup(r: Node, w: WorldGen) -> void:
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(1, 1)
 	mm_flame = _mm_shader(pq, MAX_PUFF, preload("res://shaders/fx_sprite.gdshader"), {"tex": preload("res://assets/fx/flame.png")})
+	mm_glow = _mm_shader(quad, MAX_GLOW, preload("res://shaders/fx_glow.gdshader"), {})
+	(mm_puff_node(mm_puff)).material_override.render_priority = 3
+	(mm_puff_node(mm_flame)).material_override.render_priority = 4
+	(mm_puff_node(mm_glow)).material_override.render_priority = 5
 	mm_fx = [
 		_mm_shader(quad, MAX_FX, preload("res://shaders/fx_star_sprite.gdshader"), {"tex": preload("res://assets/fx/hit_star.png")}),
 		_mm_shader(quad, MAX_FX, preload("res://shaders/fx_star.gdshader"), {"spikes": 14.0, "sharp": 9.0, "inner": 0.16}),
@@ -154,6 +161,17 @@ func _bone_mesh() -> ArrayMesh:
 			st.append_from(knob, 0, Transform3D(Basis(), Vector3(x, y, 0)))
 	return st.commit()
 
+func mm_puff_node(mm: MultiMesh) -> MultiMeshInstance3D:
+	for ch in get_children():
+		if ch is MultiMeshInstance3D and ch.multimesh == mm:
+			return ch
+	return null
+
+## A soft glow for this frame only (call every frame while something is alight).
+func halo(p: Vector3, col: Color, size: float, strength := 0.5) -> void:
+	col.a = strength
+	halos.append([p, col, size])
+
 func reset() -> void:
 	fx.clear()
 	skid_n = 0
@@ -166,6 +184,8 @@ func reset() -> void:
 func _add(p: Vector3, v: Vector3, type: int, col: Color, size: float, life: float) -> void:
 	if count >= MAX_P:
 		return
+	if type == 3:
+		size *= randf_range(0.6, 1.6)          # no two sparks the same
 	p_pos[count] = p; p_vel[count] = v; p_type[count] = type; p_col[count] = col; p_size[count] = size; p_life[count] = life
 	p_ang[count] = randf() * TAU; p_seed[count] = randf()
 	count += 1
@@ -182,7 +202,10 @@ func sparkle(p: Vector3, n: int, cols: Array = CONF) -> void:
 ## A cel smoke/fire ball. inky: 0 = glowing (fire), 1 = dark-rimmed (smoke). rises: drifts upward.
 func puff(p: Vector3, v: Vector3, col: Color, size: float, life: float, inky := 0.0, rises := false) -> void:
 	col.a = inky
-	_add(p, v, 8 if rises else 7, col, size, life)
+	if count >= MAX_P:
+		return
+	_add(p, v, 8 if rises else 7, col, size * randf_range(0.7, 1.4), life)
+	p_ang[count - 1] = life               # full lifetime, so it can grow and fade by age
 
 func _sprite(kind: int, p: Vector3, s0: float, s1: float, life: float, col: Color) -> void:
 	if fx.size() >= MAX_FX * 2:
@@ -191,7 +214,8 @@ func _sprite(kind: int, p: Vector3, s0: float, s1: float, life: float, col: Colo
 
 ## Anime hit spark: a spiky star that snaps out and hollows away.
 func impact(p: Vector3, col: Color, size := 2.4) -> void:
-	_sprite(0, p, size * 0.35, size, 0.22, col)
+	size *= randf_range(0.8, 1.3)
+	_sprite(0, p, size * 0.35, size, randf_range(0.2, 0.28), col)
 
 ## Electric burst: lots of thin needles.
 func zap(p: Vector3, col: Color, size := 3.2) -> void:
@@ -434,6 +458,8 @@ func _process(dt: float) -> void:
 	var nb := 0
 	var np := 0
 	var nf := 0
+	var ng := 0
+	var puffs: Array = []
 	var cam_b: Basis = race.cam.global_basis if race.cam else Basis()
 	var nbl := 0
 	var nl := 0
@@ -445,26 +471,16 @@ func _process(dt: float) -> void:
 			s *= clampf(p_life[j] * 3.0, 0.2, 1.0)
 		var xf := Transform3D(Basis().scaled(Vector3(s, s, s)), p_pos[j])
 		if t == 7 or t == 8:
-			if np + nf < MAX_PUFF:
-				var ps := p_size[j] * clampf(p_life[j] * (5.0 if t == 7 else 2.2), 0.0, 1.0)
-				# each puff keeps its own roll, and turns slowly as it drifts
-				var pc := p_col[j]
-				var fire := pc.a < 0.05
-				pc.a = 1.0
-				if fire:
-					# flames stay upright (tips up) and just flicker side to side
-					var wob := sin(p_life[j] * 40.0 + p_seed[j] * 9.0) * 0.25 + (p_seed[j] - 0.5) * 0.5
-					var fs := ps * 1.25
-					mm_flame.set_instance_transform(nf, Transform3D(cam_b * Basis(Vector3(0, 0, 1), wob) * Basis.from_scale(Vector3(fs * (1.0 if p_seed[j] > 0.5 else -1.0), fs, 1)), p_pos[j]))
-					mm_flame.set_instance_color(nf, pc)
-					nf += 1
-				else:
-					# each cloud keeps its own roll, and turns slowly as it drifts
-					var roll := p_seed[j] * TAU + p_life[j] * (1.5 if p_seed[j] > 0.5 else -1.5)
-					mm_puff.set_instance_transform(np, Transform3D(cam_b * Basis(Vector3(0, 0, 1), roll) * Basis.from_scale(Vector3(ps, ps, 1)), p_pos[j]))
-					mm_puff.set_instance_color(np, pc)
-					np += 1
+			puffs.append(j)
 			continue
+		if (t == 3 or t == 5) and ng < MAX_GLOW:
+			# every spark and ember carries a little light
+			var gs := (0.55 + p_size[j] * 3.0) * clampf(p_life[j] * 5.0, 0.0, 1.0)
+			var gc := p_col[j]
+			gc.a = 0.38
+			mm_glow.set_instance_transform(ng, Transform3D(cam_b * Basis.from_scale(Vector3(gs, gs, 1)), p_pos[j]))
+			mm_glow.set_instance_color(ng, gc)
+			ng += 1
 		if t == 3:
 			# sparks stretch into streaks along the way they fly
 			var v := p_vel[j]
@@ -515,6 +531,40 @@ func _process(dt: float) -> void:
 			nc += 1
 	mm_cube.visible_instance_count = nc
 	mm_ball.visible_instance_count = nb
+	# puffs: far ones first so they layer properly, each fading and changing size with age
+	var cam_p: Vector3 = race.cam.global_position if race.cam else Vector3.ZERO
+	if puffs.size() > 1:
+		puffs.sort_custom(func(x, y): return p_pos[x].distance_squared_to(cam_p) > p_pos[y].distance_squared_to(cam_p))
+	for j in puffs:
+		if np + nf >= MAX_PUFF:
+			break
+		var pc := p_col[j]
+		var fire := pc.a < 0.05
+		var age := clampf(1.0 - p_life[j] / maxf(p_ang[j], 0.01), 0.0, 1.0)
+		var fade_in := clampf(age * 12.0, 0.0, 1.0)
+		if fire:
+			# fire burns down: shrinks, darkens towards red and fades over its last half
+			var fs := p_size[j] * 1.25 * (1.0 - 0.45 * age)
+			pc = pc.lerp(Color(pc.r * 0.9, pc.g * 0.45, pc.b * 0.35), age)
+			pc.a = fade_in * (1.0 - smoothstep(0.5, 1.0, age))
+			var wob := sin(p_life[j] * 40.0 + p_seed[j] * 9.0) * 0.25 + (p_seed[j] - 0.5) * 0.5
+			mm_flame.set_instance_transform(nf, Transform3D(cam_b * Basis(Vector3(0, 0, 1), wob) * Basis.from_scale(Vector3(fs * (1.0 if p_seed[j] > 0.5 else -1.0), fs, 1)), p_pos[j]))
+			mm_flame.set_instance_color(nf, pc)
+			nf += 1
+			if ng < MAX_GLOW:
+				var gc2 := p_col[j]
+				gc2.a = 0.2 * (1.0 - age)
+				mm_glow.set_instance_transform(ng, Transform3D(cam_b * Basis.from_scale(Vector3(fs * 2.6, fs * 2.6, 1)), p_pos[j]))
+				mm_glow.set_instance_color(ng, gc2)
+				ng += 1
+		else:
+			# smoke and dust billow: grow as they thin out
+			var ps := p_size[j] * (0.75 + 0.7 * age)
+			pc.a = fade_in * (1.0 - smoothstep(0.45, 1.0, age)) * 0.95
+			var roll := p_seed[j] * TAU + p_life[j] * (1.5 if p_seed[j] > 0.5 else -1.5)
+			mm_puff.set_instance_transform(np, Transform3D(cam_b * Basis(Vector3(0, 0, 1), roll) * Basis.from_scale(Vector3(ps, ps, 1)), p_pos[j]))
+			mm_puff.set_instance_color(np, pc)
+			np += 1
 	mm_puff.visible_instance_count = np
 	mm_flame.visible_instance_count = nf
 	mm_blood.visible_instance_count = nbl
@@ -541,11 +591,26 @@ func _process(dt: float) -> void:
 		var b := Basis(Vector3.UP, f[7]) * Basis.from_scale(Vector3(sz, 1, sz)) if kind == 2 else cb * Basis(Vector3(0, 0, 1), f[7]) * Basis.from_scale(Vector3(sz, sz, 1))
 		var col: Color = f[6]
 		col.a = tt
+		if kind != 2 and ng < MAX_GLOW:
+			var hc: Color = f[6]
+			hc.a = 0.28 * (1.0 - tt)
+			var hs: float = f[3] * 1.5
+			mm_glow.set_instance_transform(ng, Transform3D(cb * Basis.from_scale(Vector3(hs, hs, 1)), f[1]))
+			mm_glow.set_instance_color(ng, hc)
+			ng += 1
 		mm_fx[kind].set_instance_transform(ns[kind], Transform3D(b, f[1]))
 		mm_fx[kind].set_instance_color(ns[kind], col)
 		ns[kind] += 1
 	for kk in 3:
 		mm_fx[kk].visible_instance_count = ns[kk]
+	for h in halos:
+		if ng >= MAX_GLOW:
+			break
+		mm_glow.set_instance_transform(ng, Transform3D(cb * Basis.from_scale(Vector3(h[2], h[2], 1)), h[0]))
+		mm_glow.set_instance_color(ng, h[1])
+		ng += 1
+	halos.clear()
+	mm_glow.visible_instance_count = ng
 
 func _kill(i: int) -> void:
 	count -= 1
