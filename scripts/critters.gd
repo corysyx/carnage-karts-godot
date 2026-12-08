@@ -83,6 +83,40 @@ static func _build_seat(body: Node3D, kc: Color, k2: Color) -> void:
 		_mi(body, _box(0.11, 0.24, 0.56), k2, Vector3(x * 0.38, 0.62, 0.32), Vector3(0, 0, -x * 0.12), Vector3.ONE, 0.018)  # bolsters
 		_mi(body, _box(0.1, 0.34, 0.12), k2, Vector3(x * 0.37, 0.86, 0.58), Vector3(0.2, 0, -x * 0.1), Vector3.ONE, 0.016)  # wings
 
+## One wheel (its axle runs along X): a tyre with rounded shoulders and chunky
+## tread blocks, a pale sidewall ring, and a five-spoke rim in the kart's colours
+## with a lip and a centre nut on both faces.
+static func _build_wheel(spin: Node3D, big: float, kc: Color, k2: Color) -> void:
+	var R := 0.24 * big
+	var rubber := Color("2d2438")
+	_mi(spin, _cyl(R, R, 0.17, 14), rubber, Vector3.ZERO, Vector3(0, 0, PI / 2), Vector3.ONE, 0.02)
+	for sx: float in [-1.0, 1.0]:
+		# rounded shoulder, sidewall ring, rim lip, dished face, nut
+		_mi(spin, _cyl(R * 0.84, R, 0.05, 14), rubber, Vector3(sx * 0.108, 0, 0), Vector3(0, 0, -sx * PI / 2), Vector3.ONE, 0.02)
+		_mi(spin, _cyl(R * 0.8, R * 0.8, 0.012, 14), Color("5a4f6c"), Vector3(sx * 0.13, 0, 0), Vector3(0, 0, PI / 2), Vector3.ONE, 0.0)
+		_mi(spin, _cyl(R * 0.66, R * 0.66, 0.02, 14), Color("efeaf8"), Vector3(sx * 0.134, 0, 0), Vector3(0, 0, PI / 2), Vector3.ONE, 0.0)
+		_mi(spin, _cyl(R * 0.56, R * 0.56, 0.022, 14), k2.darkened(0.25), Vector3(sx * 0.136, 0, 0), Vector3(0, 0, PI / 2), Vector3.ONE, 0.0)
+		for i in 5:
+			var a := i * TAU / 5.0
+			_mi(spin, _box(0.022, R * 0.6, 0.055 * big), kc.lightened(0.25), Vector3(sx * 0.142, cos(a) * R * 0.3, sin(a) * R * 0.3), Vector3(a, 0, 0), Vector3.ONE, 0.0)
+		_mi(spin, _sphere(0.055 * big, 8), Color("efeaf8"), Vector3(sx * 0.145, 0, 0), Vector3.ZERO, Vector3(0.5, 1, 1), 0.0)
+	# tread: blocks round the rim, staggered left and right
+	for i in 12:
+		var a := i * TAU / 12.0
+		var off := 0.045 if i % 2 == 0 else -0.045
+		_mi(spin, _box(0.1, 0.035, 0.075 * big), Color("3d3350"), Vector3(off, cos(a) * (R + 0.008), sin(a) * (R + 0.008)), Vector3(a, 0, 0), Vector3.ONE, 0.0)
+
+## A bendy tube through a list of points (tails): rounded pieces end to end,
+## tapering from r0 to r1. cols gives the colour of each piece in turn.
+static func _tube(parent: Node3D, pts: Array, r0: float, r1: float, cols: Array, outline := 0.016) -> void:
+	var n := pts.size() - 1
+	for i in n:
+		var a: Vector3 = pts[i]
+		var b: Vector3 = pts[i + 1]
+		var r := lerpf(r0, r1, float(i) / maxf(1.0, n - 1.0))
+		var seg := _mi(parent, _capsule(r, (b - a).length() + r * 2.0), cols[mini(i, cols.size() - 1)], (a + b) * 0.5, Vector3.ZERO, Vector3.ONE, outline)
+		_aim(seg, b - a)
+
 ## Each racer's kart is built around its animal. Front is -Z, back is +Z.
 static func _theme_kart(body: Node3D, sp: Dictionary) -> void:
 	var kc: Color = sp.kart
@@ -173,10 +207,16 @@ static func _theme_kart(body: Node3D, sp: Dictionary) -> void:
 				_mi(body, _cyl(0.085, 0.06, 0.2, 8), Color("d8d0e6"), Vector3(x * 0.6, 0.3, 0.8), Vector3(PI / 2, 0, 0), Vector3.ONE, 0.014)
 				_mi(body, _box(0.14, 0.06, 0.03), Color("ff4466"), Vector3(x * 0.4, 0.42, 0.84), Vector3.ZERO, Vector3.ONE, 0.0)
 				_mi(body, _sphere(0.06, 8), Color("fff7b8"), Vector3(x * 0.4, 0.62, -1.02), Vector3.ZERO, Vector3.ONE, 0.01)
-			# curly tail: a little pink corkscrew
-			for i in 11:
-				var ta := i * 0.95
-				_mi(body, _sphere(0.055 - i * 0.002, 6), pink, Vector3(cos(ta) * 0.1, 0.62 + sin(ta) * 0.1, 0.98 + i * 0.035), Vector3.ZERO, Vector3.ONE, 0.012)
+			# a proper pig's tail: a short stalk out of the back of the kart, one tight
+			# curl (seen from the side), and a little tip flicking up at the end
+			var ppts: Array = [Vector3(0, 0.5, 0.76), Vector3(0, 0.52, 0.93)]
+			var cc := Vector3(0, 0.64, 1.0)
+			for i in 15:
+				var ta := -PI / 2 + float(i) / 14.0 * TAU * 1.3
+				ppts.append(cc + Vector3(float(i) * 0.011 - 0.02, sin(ta) * 0.115, cos(ta) * 0.115))
+			ppts.append(ppts[ppts.size() - 1] + Vector3(0.03, 0.09, 0.05))
+			_tube(body, ppts, 0.058, 0.03, [pink], 0.013)
+			_mi(body, _sphere(0.085, 8), sp.fur2, Vector3(0, 0.5, 0.83), Vector3.ZERO, Vector3(1.2, 1.2, 0.5), 0.014)      # where it joins
 			_mi(body, _box(1.16, 0.08, 0.26), k2, Vector3(0, 0.86, 0.8))
 			_mi(body, _box(0.08, 0.3, 0.08), k2, Vector3(-0.4, 0.68, 0.8))
 			_mi(body, _box(0.08, 0.3, 0.08), k2, Vector3(0.4, 0.68, 0.8))
@@ -198,11 +238,16 @@ static func _theme_kart(body: Node3D, sp: Dictionary) -> void:
 			_mi(body, _sphere(0.09, 8), Color("ffb3cf"), Vector3(0, 0.665, -0.72), Vector3.ZERO, Vector3(1.2, 0.2, 1), 0.0)
 			for x: float in [-0.11, 0.0, 0.11]:
 				_mi(body, _sphere(0.045, 6), Color("ffb3cf"), Vector3(x, 0.655, -0.86 - (0.03 if x == 0.0 else 0.0)), Vector3.ZERO, Vector3(1, 0.2, 1), 0.0)
-			# tail: three pieces curving up, white tip
-			var pts := [Vector3(0, 0.5, 0.95), Vector3(0, 0.8, 1.2), Vector3(0.06, 1.15, 1.24), Vector3(0.2, 1.38, 1.08)]
-			for i in 3:
-				var seg := _mi(body, _capsule(0.06, (pts[i + 1] - pts[i]).length() + 0.12), white if i == 2 else fur, (pts[i] + pts[i + 1]) * 0.5, Vector3.ZERO, Vector3.ONE, 0.018)
-				_aim(seg, pts[i + 1] - pts[i])
+			# a cat's tail: thick and fluffy where it leaves the kart, tabby rings all
+			# the way up, a question-mark hook at the top and a white tip
+			var cpts: Array = [Vector3(0, 0.5, 0.74), Vector3(0, 0.56, 0.92), Vector3(0, 0.7, 1.07), Vector3(0, 0.88, 1.16), Vector3(0.01, 1.06, 1.2),
+				Vector3(0.03, 1.23, 1.18), Vector3(0.06, 1.37, 1.1), Vector3(0.09, 1.44, 0.98), Vector3(0.11, 1.42, 0.86), Vector3(0.12, 1.34, 0.8)]
+			var stripe: Color = fur.darkened(0.3)
+			var tcols: Array = []
+			for k in cpts.size() - 1:
+				tcols.append(white if k >= cpts.size() - 3 else (stripe if k % 2 == 1 else fur))
+			_tube(body, cpts, 0.085, 0.055, tcols, 0.017)
+			_mi(body, _sphere(0.11, 8), fur, Vector3(0, 0.5, 0.82), Vector3.ZERO, Vector3(1.1, 1.1, 0.6), 0.016)           # fluffy base
 
 static var _baked_outline: ShaderMaterial
 
@@ -289,8 +334,6 @@ static func build(sp: Dictionary) -> Node3D:
 	var wheels := Node3D.new()
 	wheels.name = "Wheels"
 	root.add_child(wheels)
-	var tyre := _cyl(0.24, 0.24, 0.24, 12)
-	var hub := _cyl(0.11, 0.11, 0.26, 8)
 	for w in [["WheelFL", Vector3(-0.62, 0.24, -0.58)], ["WheelFR", Vector3(0.62, 0.24, -0.58)], ["WheelRL", Vector3(-0.64, 0.26, 0.6)], ["WheelRR", Vector3(0.64, 0.26, 0.6)]]:
 		var piv := Node3D.new()
 		piv.name = w[0]
@@ -299,10 +342,7 @@ static func build(sp: Dictionary) -> Node3D:
 		var spin := Node3D.new()
 		spin.name = "Spin"
 		piv.add_child(spin)
-		var big: float = 1.1 if String(w[0]).begins_with("WheelR") else 1.0
-		_mi(spin, tyre, Color("2d2438"), Vector3.ZERO, Vector3(0, 0, PI / 2), Vector3(big, 1, big), 0.02)
-		_mi(spin, hub, Color("d8d0e6"), Vector3.ZERO, Vector3(0, 0, PI / 2), Vector3(big, 1, big), 0.0)
-		_mi(spin, _box(0.27, 0.05, 0.3), Color("4a3f5a"), Vector3.ZERO, Vector3.ZERO, Vector3(1, 1, big), 0.0)
+		_build_wheel(spin, 1.1 if String(w[0]).begins_with("WheelR") else 1.0, kc, k2)
 	# driver
 	var drv := Node3D.new()
 	drv.name = "Driver"
