@@ -32,6 +32,9 @@ var count := 0
 var mm_cube: MultiMesh
 var mm_ball: MultiMesh
 var mm_dec: MultiMesh
+var mm_skid: MultiMesh
+var skid_n := 0
+const MAX_SKID := 420
 var mm_puff: MultiMesh
 const MAX_PUFF := 260
 # anime impact sprites: 0 = hit star, 1 = electric burst, 2 = ground shockwave ring
@@ -75,6 +78,7 @@ func setup(r: Node, w: WorldGen) -> void:
 	var flat := PlaneMesh.new()
 	flat.size = Vector2(2, 2)
 	mm_dec = _mm_shader(flat, MAX_D, preload("res://shaders/fx_splat.gdshader"), {})
+	mm_skid = _mm_shader(flat, MAX_SKID, preload("res://shaders/fx_splat.gdshader"), {"boxy": true})
 
 func _mm(mesh: Mesh, n: int, lit: bool) -> MultiMesh:
 	var mm := MultiMesh.new()
@@ -147,6 +151,8 @@ func _bone_mesh() -> ArrayMesh:
 
 func reset() -> void:
 	fx.clear()
+	skid_n = 0
+	mm_skid.visible_instance_count = 0
 	count = 0
 	dec_n = 0
 	dec_cells.clear()
@@ -325,6 +331,23 @@ func track(xz: Vector2, y: float, a: float, s: float) -> void:
 	mm_dec.set_instance_color(k, tc)
 	dec_n += 1
 	mm_dec.visible_instance_count = mini(dec_n, MAX_D)
+
+## Tyre line: a dark strip on the road from where a sliding wheel was to where it is now.
+func skid(p0: Vector3, p1: Vector3) -> void:
+	var d := p1 - p0
+	var ln := d.length()
+	if ln < 0.02:
+		return
+	var x := d / ln
+	var zv := x.cross(Vector3.UP)
+	if zv.length_squared() < 0.001:
+		return
+	zv = zv.normalized()
+	var k := skid_n % MAX_SKID
+	mm_skid.set_instance_transform(k, Transform3D(Basis(x * (ln * 0.5 + 0.04), zv.cross(x), zv * 0.075), (p0 + p1) * 0.5 + Vector3(0, 0.03, 0)))
+	mm_skid.set_instance_color(k, Color(0.15, 0.11, 0.18, 1.0))
+	skid_n += 1
+	mm_skid.visible_instance_count = mini(skid_n, MAX_SKID)
 
 func _gnd(xz: Vector2, nr: Vector3) -> float:
 	if nr.x >= 0:

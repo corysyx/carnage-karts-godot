@@ -53,6 +53,7 @@ var swarm := 0.0              # Beehive: seconds left (includes the swarm's flig
 var swarm_vis := 0.0          # swarm on a kart someone else controls (visual only)
 var swarm_t := 0.0
 var swarm_from := Vector3.ZERO
+var swarm_off := Vector3.ZERO
 var bees: Node3D
 var boost := 0.0
 var last_pad := -1
@@ -319,6 +320,10 @@ func step(dt: float, inp: Dictionary) -> void:
 			var imp := vn / maxf(1.0, absf(speed))
 			if imp > 0.8:
 				speed *= -0.3
+				var hp := Vector3(np.x + w.x * 0.5, z + 0.45, np.y + w.y * 0.5)
+				race.gore.impact(hp, Color("ffe36e"), 2.6)
+				for _s in 10:
+					race.gore._add(hp, Vector3(-w.x * randf_range(3, 9) + randf_range(-5, 5), randf_range(2, 8), -w.y * randf_range(3, 9) + randf_range(-5, 5)), 3, Color("ffe680") if randf() < 0.6 else Color.WHITE, 0.1, randf_range(0.25, 0.45))
 				if is_player:
 					Sfx.play("bump")
 					race.shake = maxf(race.shake, 0.25)
@@ -329,7 +334,9 @@ func step(dt: float, inp: Dictionary) -> void:
 				if speed > 0.0:
 					a += adiff(a, atan2(tv.y, tv.x)) * 0.4
 				if randf() < 0.7:
-					race.gore.spark(Vector3(np.x + w.x * 0.4, z + 0.3, np.y + w.y * 0.4), Color("ffe680") if randf() < 0.5 else Color.WHITE)
+					# grinding along the wall: streaks thrown backwards
+					var gp := Vector3(np.x + w.x * 0.4, z + 0.3, np.y + w.y * 0.4)
+					race.gore._add(gp, Vector3(-cos(a) * randf_range(3, 8) - w.x * 2.0, randf_range(1, 5), -sin(a) * randf_range(3, 8) - w.y * 2.0), 3, Color("ffe680") if randf() < 0.5 else Color.WHITE, 0.09, 0.3)
 				if is_player and randf() < 0.12:
 					Sfx.play("bump")
 		nn = world.nearest_local(np, seg, 20)
@@ -469,6 +476,9 @@ func _drift(dt: float, inp: Dictionary, thr: float, st: float, surf: int) -> voi
 		drift_t += dt * (1.0 + 1.1 * into)
 	while drift_tier < 3 and drift_t >= TIER_AT[drift_tier + 1]:
 		drift_tier += 1
+		# tier up: a star snaps out at each back wheel in the new colour
+		for sgn0: float in [-1.0, 1.0]:
+			race.gore.impact(Vector3(pos.x, z + 0.25, pos.y) - Vector3(cos(a), 0, sin(a)) * 0.85 + Vector3(-sin(a), 0, cos(a)) * 0.55 * sgn0, TIER_COL[drift_tier], 1.6 + 0.4 * drift_tier)
 		if is_player:
 			Sfx.play("beep_hi" if drift_tier == 3 else "beep", 0.35)
 	if on_ground and randf() < 0.85:
@@ -477,7 +487,11 @@ func _drift(dt: float, inp: Dictionary, thr: float, st: float, surf: int) -> voi
 		var col: Color = TIER_COL[drift_tier]
 		for sgn: float in [-1.0, 1.0]:
 			if drift_tier > 0 or randf() < 0.35:
-				race.gore.spark(Vector3(pos.x, z + 0.12, pos.y) - back + sideways * sgn, col)
+				# streaks fly up and back off the tyre
+				var sp0 := Vector3(pos.x, z + 0.12, pos.y) - back + sideways * sgn
+				race.gore._add(sp0, -back * randf_range(3, 8) + sideways * sgn * randf_range(1, 4) + Vector3(0, randf_range(3, 7), 0), 3, col if randf() < 0.75 else Color.WHITE, 0.09 + 0.02 * drift_tier, randf_range(0.2, 0.4))
+				if drift_tier > 0 and randf() < 0.1:
+					race.gore.impact(sp0 + Vector3(0, 0.1, 0), col, 0.9)
 
 func _update_seg() -> void:
 	var N := world.N
@@ -609,7 +623,46 @@ func _clear_motion_visuals() -> void:
 
 ## Exhaust flames for boosts and smoke/dust puffs from the back wheels. They
 ## emit in world space, so trails stay behind as the kart drives on.
+var jets: Array[Node3D] = []        # cel flame cones at the two exhausts
+var jet_mats: Array[ShaderMaterial] = []
+var smears: Array[MeshInstance3D] = []
+var smear_mat: ShaderMaterial
+var fx_acc := 0.0                   # steady-rate timer for puffs
+var skid_acc := 0.0
+var was_boost := false
+var smear_len := 0.0
+
+func _make_cel_fx() -> void:
+	for x: float in [-0.28, 0.28]:
+		var j := Node3D.new()
+		j.position = Vector3(x, 0.36, 1.0)
+		j.visible = false
+		add_child(j)
+		var layers := [[0.15, 0.95, Color("ff5a2a")], [0.1, 0.68, Color("ffd23f")], [0.055, 0.4, Color.WHITE]]
+		for l in layers:
+			var mi := Critters._mi(j, Critters._cyl(0.0, l[0], l[1], 7), l[2], Vector3(0, 0, l[1] * 0.5), Vector3(PI / 2, 0, 0), Vector3.ONE, 0.0)
+			var m: ShaderMaterial = mi.material_override
+			m.set_shader_parameter("shadow_band", 1.0)
+			m.set_shader_parameter("shadow_tint", Color.WHITE)
+			if l == layers[0]:
+				jet_mats.append(m)
+		jets.append(j)
+	smear_mat = ShaderMaterial.new()
+	smear_mat.shader = preload("res://shaders/fx_smear.gdshader")
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(0.11, 1.0)
+	for x: float in [-0.42, 0.42]:
+		var sm := MeshInstance3D.new()
+		sm.mesh = pm
+		sm.material_override = smear_mat
+		sm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		sm.position = Vector3(x, 0.44, 0.9)
+		sm.visible = false
+		add_child(sm)
+		smears.append(sm)
+
 func _make_trails() -> void:
+	_make_cel_fx()
 	flames = _emitter(0.17, 36, 0.22)
 	flames.position = Vector3(0, 0.48, 1.05)       # kart local: +Z is the back
 	flames.direction = Vector3(0, 0.15, 1).normalized()
@@ -665,28 +718,82 @@ static func _ramp(c0: Color, c1: Color) -> Gradient:
 	return g
 
 func _update_trails() -> void:
+	var dt := get_process_delta_time()
+	var g: Gore = race.gore
 	var fx_on: bool = race.fx == null or race.fx.level > 0
 	var alive := ko <= 0.0 and visible
 	var boosting := boost > 0.0 and alive and fx_on
-	if boosting != flames.emitting:
-		flames.emitting = boosting
-	if boosting:
-		flames.color_ramp = _ramp(boost_col.lightened(0.35), Color(boost_col.r, boost_col.g * 0.5, boost_col.b * 0.6, 0.0))
-	# drift smoke, or dirt/snow kicked up on the grass
+	flames.emitting = false
+	smoke_l.emitting = false
+	smoke_r.emitting = false
+	var here := Vector3(pos.x, z, pos.y)
+	var fwd := Vector3(cos(a), 0, sin(a))
+	var side := Vector3(-sin(a), 0, cos(a))
+	# --- boost: cel jet flames, a kick-off burst, fire balls and speed smears
+	var hide_own: bool = is_player and race.cam_mode == 3
+	for k in jets.size():
+		var j := jets[k]
+		j.visible = boosting and not hide_own
+		if boosting:
+			var fl := 1.0 + sin(race.t * 53.0 + k * 2.0) * 0.16
+			j.scale = Vector3(fl, 2.0 - fl, (0.85 + 0.3 * sin(race.t * 37.0 + k)) * clampf(0.7 + boost * 0.5, 0.7, 1.4))
+			jet_mats[k].set_shader_parameter("albedo", boost_col)
+	if boosting and not was_boost:
+		g.impact(here - fwd * 1.1 + Vector3(0, 0.45, 0), boost_col.lightened(0.2), 2.6)
+		g.ring(here - fwd * 0.9, boost_col.lightened(0.3), 3.6, 0.3)
+	was_boost = boosting
+	var top: float = SPD * race.speed_mul()
+	var want_smear := 0.0
+	if alive and fx_on and not hide_own:
+		want_smear = 2.2 if boosting else 0.0
+	smear_len = lerpf(smear_len, want_smear, minf(1.0, 8.0 * dt))
+	smear_mat.set_shader_parameter("col", boost_col if boosting else Color("ff4466"))
+	for sm in smears:
+		sm.visible = smear_len > 0.15
+		sm.scale = Vector3(1, 1, smear_len)
+		sm.position.z = 0.9 + smear_len * 0.5
+	# --- puffs at a steady rate, whatever the frame rate
 	var surf := int(world.ground(pos, nr).y) if alive else 1
 	var drifting := drift_dir != 0 and on_ground
 	var dusty := surf == 0 and on_ground and absf(speed) > 5.0
-	var puff := alive and fx_on and (drifting or dusty)
-	if puff:
-		var c := Color(0.95, 0.95, 0.97, 0.38)
-		if dusty and not drifting:
-			c = Tracks.col(world.theme, "grass_b").lerp(Tracks.col(world.theme, "sand"), 0.5)
-			c.a = 0.5
-		var g := _ramp(c, Color(c.r, c.g, c.b, 0.0))
-		smoke_l.color_ramp = g
-		smoke_r.color_ramp = g
-	smoke_l.emitting = puff and (drifting or dusty)
-	smoke_r.emitting = puff
+	fx_acc += dt
+	var n := 0
+	while fx_acc > 0.045 and n < 3:
+		fx_acc -= 0.045
+		n += 1
+		if not (alive and fx_on):
+			continue
+		if boosting:
+			for sx: float in [-0.28, 0.28]:
+				g.puff(here - fwd * 1.5 + side * sx + Vector3(0, 0.36, 0), -fwd * 2.0 + Vector3(randf_range(-0.6, 0.6), randf_range(0.2, 1.2), randf_range(-0.6, 0.6)), boost_col.lightened(randf() * 0.4), randf_range(0.26, 0.4), 0.22)
+		if drifting and surf != 0:
+			# tyre smoke: round white cel puffs rolling off the outside rear wheel
+			var out := side * float(-drift_dir) * 0.55
+			g.puff(here - fwd * 0.8 + out + Vector3(0, 0.18, 0), out * 2.0 + Vector3(0, 1.4, 0) - fwd * 1.0, Color("f6f3fb"), randf_range(0.3, 0.55), randf_range(0.4, 0.6), 0.45, true)
+		elif dusty:
+			# dirt kicked up on the grass: earthy puffs with a dark rim, plus clods
+			var dc := Tracks.col(world.theme, "grass_b").lerp(Tracks.col(world.theme, "sand"), 0.55)
+			for sx: float in [-0.5, 0.5]:
+				if randf() < 0.5:
+					g.puff(here - fwd * 0.8 + side * sx + Vector3(0, 0.15, 0), -fwd * 1.5 + Vector3(randf_range(-1, 1), randf_range(1.0, 2.6), randf_range(-1, 1)), dc, randf_range(0.2, 0.36), randf_range(0.3, 0.5), 0.8, true)
+			if randf() < 0.5:
+				g._add(here - fwd * 0.8 + side * randf_range(-0.5, 0.5) + Vector3(0, 0.1, 0), -fwd * randf_range(2, 5) + Vector3(randf_range(-2, 2), randf_range(3, 6), randf_range(-2, 2)), 4, dc.darkened(0.35), 0.07, 0.6)
+	# --- tyre lines while sliding: each back wheel draws a strip from its last spot to this one
+	var sliding := alive and on_ground and surf != 0 and (drifting or spin > 0.0)
+	var va := a + drift_vis + spin_a
+	var b3 := here - Vector3(cos(va), 0, sin(va)) * 0.6
+	var s3 := Vector3(-sin(va), 0, cos(va)) * 0.64
+	for wi in 2:
+		var q := b3 + s3 * (1.0 if wi == 0 else -1.0)
+		var q2 := Vector2(q.x, q.z)
+		q.y = world.ground(q2, world.nearest_local(q2, seg, 12)).x
+		if sliding and skid_on and q.distance_to(skid_prev[wi]) < 4.0:
+			g.skid(skid_prev[wi], q)
+		skid_prev[wi] = q
+	skid_on = sliding
+
+var skid_prev: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+var skid_on := false
 
 func knock_out() -> void:
 	ko = 1.9
@@ -855,7 +962,28 @@ func _update_tilt(dt: float) -> void:
 		target = (Vector3.UP - fwd3 * pitch_v).normalized()
 	tilt_n = tilt_n.lerp(target, minf(1.0, (14.0 if on_ground else 5.0) * dt)).normalized()
 
-## Bees buzzing round the kart while swarmed (they fly in from the hive first).
+## One cartoon bee: striped body, head, stinger and two flapping wings. Faces -Z.
+func _make_bee() -> Node3D:
+	var b := Node3D.new()
+	Critters._mi(b, Critters._sphere(0.1, 8), Color("ffd23f"), Vector3.ZERO, Vector3.ZERO, Vector3(1, 1, 1.5), 0.016)
+	for zz: float in [-0.02, 0.07]:
+		Critters._mi(b, Critters._cyl(0.1, 0.092, 0.035, 8), Critters.INK, Vector3(0, 0, zz), Vector3(PI / 2, 0, 0), Vector3.ONE, 0.0)
+	Critters._mi(b, Critters._sphere(0.075, 8), Critters.INK, Vector3(0, 0.01, -0.15), Vector3.ZERO, Vector3.ONE, 0.0)
+	for sx: float in [-1.0, 1.0]:
+		Critters._mi(b, Critters._sphere(0.028, 6), Color.WHITE, Vector3(sx * 0.04, 0.03, -0.2), Vector3.ZERO, Vector3.ONE, 0.0)
+	Critters._mi(b, Critters._cyl(0.0, 0.03, 0.1, 5), Critters.INK, Vector3(0, 0, 0.19), Vector3(PI / 2, 0, 0), Vector3.ONE, 0.0)
+	for sx: float in [-1.0, 1.0]:
+		var piv := Node3D.new()
+		piv.position = Vector3(sx * 0.04, 0.08, 0.0)
+		b.add_child(piv)
+		var w := Critters._mi(piv, Critters._sphere(0.1, 6), Color("eaf6ff"), Vector3(sx * 0.1, 0, 0.02), Vector3.ZERO, Vector3(1.0, 0.12, 0.6), 0.008)
+		(w.material_override as ShaderMaterial).set_shader_parameter("shadow_band", 1.0)
+	return b
+
+const BEES := 10
+
+## The swarm: bees stream in one after another from whoever threw the hive, circle
+## the kart on their own loops, dart in to sting, then scatter upwards at the end.
 func _update_bees(dt: float) -> void:
 	var left := maxf(swarm, swarm_vis)
 	if puppet:
@@ -868,38 +996,53 @@ func _update_bees(dt: float) -> void:
 		bees = Node3D.new()
 		bees.top_level = true
 		add_child(bees)
-		var body := SphereMesh.new()
-		body.radius = 0.09
-		body.height = 0.15
-		body.radial_segments = 6
-		body.rings = 3
-		var wing := BoxMesh.new()
-		wing.size = Vector3(0.16, 0.01, 0.08)
-		var ym := WorldGen.toon(Color("ffd23f"), false, 0.02)
-		var wm := WorldGen.toon(Color(1, 1, 1, 1))
-		for i in 12:
-			var b := MeshInstance3D.new()
-			b.mesh = body
-			b.material_override = ym
-			var w := MeshInstance3D.new()
-			w.mesh = wing
-			w.material_override = wm
-			w.position = Vector3(0, 0.07, 0)
-			b.add_child(w)
-			bees.add_child(b)
+		for i in BEES:
+			bees.add_child(_make_bee())
 	bees.visible = true
-	swarm_t += dt
-	var here := Vector3(pos.x, z + 0.9, pos.y)
-	var fly := clampf(swarm_t / race.SWARM_TRAVEL, 0.0, 1.0)
-	var c := swarm_from.lerp(here, fly * fly * (3.0 - 2.0 * fly)) if swarm_from != Vector3.ZERO else here
-	bees.global_position = c
-	var spread := lerpf(0.5, 1.3, fly)
-	for i in bees.get_child_count():
+	bees.global_transform = Transform3D.IDENTITY
+	var here := Vector3(pos.x, z + 0.95, pos.y)
+	# The hive's thrower is left behind as we drive, so remember which way the bees
+	# came from relative to this kart and let them chase it down from there.
+	if swarm_t == 0.0:
+		swarm_off = (swarm_from - here).limit_length(9.0) if swarm_from != Vector3.ZERO else Vector3.ZERO
+		if swarm_off.length() < 4.0:
+			swarm_off = -Vector3(cos(a), -0.2, sin(a)) * 7.0
+	swarm_t = maxf(0.001, race.SWARM_TIME + race.SWARM_TRAVEL - left)
+	var src := here + swarm_off
+	var leaving := clampf((0.45 - left) / 0.45, 0.0, 1.0)
+	for i in BEES:
 		var b: Node3D = bees.get_child(i)
-		var ph: float = float(i) * 2.399 + race.t * (3.0 + float(i % 4) * 0.7)
-		b.position = Vector3(cos(ph) * spread * (0.7 + 0.3 * sin(ph * 1.7)), sin(ph * 2.3 + i) * 0.45 + 0.2, sin(ph) * spread)
-		b.rotation.y = -ph
-		b.get_child(0).scale.x = 1.0 if int(race.t * 40.0 + i) % 2 == 0 else 0.4   # wings flapping
+		var fi := float(i)
+		# where this bee would be on its loop round the kart
+		var spd := 3.2 + fmod(fi * 1.7, 2.0)
+		var ph: float = race.t * spd * (1.0 if i % 2 == 0 else -1.0) + fi * 2.399
+		var sting := pow(maxf(0.0, sin(race.t * 2.3 + fi * 1.9)), 12.0)        # a quick dart inwards
+		var rad := (0.95 + 0.35 * sin(fi * 3.1)) * (1.0 - 0.62 * sting)
+		var tiltv := 0.5 * sin(fi * 2.2)
+		var orbit := here + Vector3(cos(ph) * rad, sin(ph * 1.0 + fi) * 0.38 + tiltv * sin(ph) * 0.5 + sin(race.t * 9.0 + fi) * 0.04, sin(ph) * rad)
+		# stream in: each bee sets off a little after the one before, along an arc
+		var go := clampf((swarm_t - fi * 0.035) / race.SWARM_TRAVEL, 0.0, 1.0)
+		var e := go * go * (3.0 - 2.0 * go)
+		var p := orbit
+		if e < 1.0:
+			p = src.lerp(orbit, e) + Vector3(0, sin(e * PI) * (1.2 + 0.3 * sin(fi)), 0) + Vector3(sin(fi * 5.0), 0, cos(fi * 5.0)) * 0.25 * sin(e * PI)
+		# scatter at the end
+		if leaving > 0.0:
+			p += Vector3(cos(fi * 2.4), 1.6, sin(fi * 2.4)) * leaving * leaving * 3.0
+		var prev := b.position
+		b.position = p
+		var v := p - prev
+		if v.length_squared() > 0.000001:
+			var d := v.normalized()
+			if absf(d.y) < 0.98:
+				b.basis = Basis.looking_at(d, Vector3.UP)
+		b.visible = go > 0.0
+		# wings beat fast
+		var flap := sin(race.t * 70.0 + fi) * 0.9
+		b.get_child(b.get_child_count() - 2).rotation.z = flap
+		b.get_child(b.get_child_count() - 1).rotation.z = -flap
+		if sting > 0.97 and e >= 1.0 and randf() < 0.3:
+			race.gore.impact(here + (p - here) * 0.5, Color("ffd23f"), 0.8)
 
 ## Keep the cel shadow on the ground, a little downwind of the sun; it
 ## shrinks and fades as the kart gets higher in the air.

@@ -4,12 +4,14 @@
 shader_type spatial;
 render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabled;
 
+uniform bool boxy = false;      // tyre lines: fill the whole strip
+
 void fragment() {
 	vec2 p = UV * 2.0 - 1.0;
 	float r = length(p);
 	vec3 col = COLOR.rgb;
 	if (COLOR.a > 0.995) {
-		if (r > 1.0) {
+		if (r > 1.0 && !boxy) {
 			discard;
 		}
 	} else {
