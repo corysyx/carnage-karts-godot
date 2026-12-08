@@ -1055,6 +1055,8 @@ func _build_road() -> void:
 	elif ice:
 		_build_ice_detail()
 
+var ice_cracks: Array[Transform3D] = []      # kept for the debug height check
+
 ## Frosty Peaks road detail: glittering frost flecks and thin cracks in the ice.
 func _build_ice_detail() -> void:
 	var r2 := RandomNumberGenerator.new()
@@ -1089,11 +1091,24 @@ func _build_ice_detail() -> void:
 				var nr2 := nearest_local(mid, i, 20)
 				if absf(nr2.y) > w:
 					break
-				cracks.append(Transform3D(Basis(Vector3.UP, -ang) * Basis.from_scale(Vector3(ln, 1, 0.07)), Vector3(mid.x, road_y(i, nr2.y) + 0.03, mid.y)))
+				# lay each piece on the real road surface: measure the height at both
+				# ends and across it, so it follows hills and banked corners
+				var e0 := q2
+				var e1 := q2 + dir * ln
+				var perp := Vector2(-dir.y, dir.x)
+				var h0: float = ground(e0, nearest_local(e0, i, 20)).x
+				var h1: float = ground(e1, nearest_local(e1, i, 20)).x
+				var ha: float = ground(mid + perp * 0.3, nearest_local(mid + perp * 0.3, i, 20)).x
+				var hb: float = ground(mid - perp * 0.3, nearest_local(mid - perp * 0.3, i, 20)).x
+				var bx := Vector3(e1.x - e0.x, h1 - h0, e1.y - e0.y)
+				var bz := Vector3(perp.x, (ha - hb) / 0.6, perp.y).normalized() * 0.07
+				var by := bz.cross(bx).normalized()
+				cracks.append(Transform3D(Basis(bx, by, bz), Vector3(mid.x, (h0 + h1) * 0.5 + 0.03, mid.y)))
 				q2 += dir * ln
 				ang += r2.randf_range(-0.9, 0.9)
 	var pm := PlaneMesh.new()
 	pm.size = Vector2(1, 1)
+	ice_cracks = cracks
 	var sets := [[frost, Color("e6f4ff"), "Frost"], [glint, Color("ffffff"), "FrostGlint"], [cracks, Color("3a5680"), "IceCracks"]]
 	for e in sets:
 		var mat := toon(e[1])

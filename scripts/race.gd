@@ -50,7 +50,8 @@ var touch_brake := false
 var touch_drift := false
 var touch_back := false
 ## Camera modes: 0 close, 1 normal, 2 far, 3 bumper (first person)
-const CAM_NAME := ["Close", "Normal", "Far", "Bumper"]
+# index 0 was the old Close cam (removed); kept so saved settings and the rest stay in step
+const CAM_NAME := ["Normal", "Normal", "Far", "Bumper"]
 var cam_mode := 1
 var settings := ConfigFile.new()
 var autotest := false
@@ -86,7 +87,7 @@ func _ready() -> void:
 	laps = settings.get_value("game", "laps", 3)
 	difficulty = settings.get_value("game", "difficulty", 1)
 	speed_class = clampi(int(settings.get_value("game", "speed_class", 1)), 0, 2)
-	cam_mode = clampi(int(settings.get_value("video", "cam_mode", 1)), 0, 3)
+	cam_mode = clampi(int(settings.get_value("video", "cam_mode", 1)), 1, 3)
 	map_idx = settings.get_value("game", "map", 0)
 	Env.setup(self)
 	Env.set_shadows(settings.get_value("video", "shadows", true))
@@ -155,7 +156,7 @@ func _ready() -> void:
 		if arg.begins_with("--speed="):
 			speed_class = clampi(int(arg.substr(8)), 0, 2)
 		if arg.begins_with("--cam="):
-			cam_mode = clampi(int(arg.substr(6)), 0, 3)
+			cam_mode = clampi(int(arg.substr(6)), 1, 3)
 	for arg in uargs:
 		if arg.begins_with("--name="):
 			settings.set_value("online", "name", arg.substr(7))
@@ -494,14 +495,14 @@ func looking_back() -> bool:
 	return state in ["race", "finished", "countdown"] and player != null and (Input.is_action_pressed("look_back") or touch_back)
 
 func set_cam_mode(m: int) -> void:
-	cam_mode = clampi(m, 0, 3)
+	cam_mode = clampi(m, 1, 3)
 	settings.set_value("video", "cam_mode", cam_mode)
 	settings.save("user://settings.cfg")
 	if player:
 		player.body.visible = true
 
 func cycle_camera() -> void:
-	set_cam_mode((cam_mode + 1) % 4)
+	set_cam_mode(cam_mode + 1 if cam_mode < 3 else 1)
 	Sfx.play("get", 0.4)
 	if state in ["race", "finished", "countdown"]:
 		msg("Camera: " + CAM_NAME[cam_mode], Color("9fe3ff"), 1.2)

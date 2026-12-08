@@ -668,7 +668,7 @@ func _build_settings() -> void:
 			vcur = i
 	_seg(left, "Sound:", ["Off", "Low", "Med", "High"], vcur, func(i): Sfx.volume = vols[i]; st.set_value("audio", "volume", vols[i]); st.save("user://settings.cfg"); Sfx.play("pick"))
 	_seg(left, "Gore:", ["Off", "On", "Extra"], race.gore_level, func(i): race.gore_level = i; race.gore.level = i; race.save_settings())
-	_seg(left, "Camera:", race.CAM_NAME, race.cam_mode, func(i): race.set_cam_mode(i))
+	_seg(left, "Camera:", ["Normal", "Far", "Bumper"], race.cam_mode - 1, func(i): race.set_cam_mode(i + 1))
 	_seg(left, "Speed effects:", ["Off", "Low", "Full"], race.fx.level, func(i): race.fx.set_level(i))
 	_seg(left, "Motion blur:", ["Off", "On"], 1 if race.fx.motion_blur else 0, func(i): race.fx.set_blur(i == 1))
 	_seg(right, "Resolution:", ["50%", "70%", "85%", "100%"], RES_SCALES.find(float(st.get_value("video", "res", 1.0))) if RES_SCALES.has(float(st.get_value("video", "res", 1.0))) else 3, func(i): set_res(RES_SCALES[i]))
