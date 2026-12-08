@@ -18,8 +18,16 @@ var p_pos := PackedVector3Array()
 var p_vel := PackedVector3Array()
 var p_life := PackedFloat32Array()
 var p_size := PackedFloat32Array()
-var p_type := PackedByteArray()   # 0 blood, 1 gib, 2 eye, 3 spark, 4 confetti, 5 fire, 6 splash, 7 puff, 8 smoke (rises)
+var p_type := PackedByteArray()   # 0 blood, 1 fur chunk, 2 eye, 3 spark, 4 confetti, 5 fire, 6 splash, 7 puff, 8 smoke (rises), 9 meat chunk, 10 bone
 var p_col := PackedColorArray()
+var p_ang := PackedFloat32Array()   # tumble angle (chunks, bones, eyes)
+var p_seed := PackedFloat32Array()  # picks each one's tumble axis and speed
+var mm_blood: MultiMesh
+var mm_lump: MultiMesh
+var mm_bone: MultiMesh
+const MAX_BLOOD := 520
+const MAX_GIB := 96
+const MEAT := [Color("d8283c"), Color("b01428"), Color("f0647a"), Color("8c1020")]
 var count := 0
 var mm_cube: MultiMesh
 var mm_ball: MultiMesh
@@ -37,13 +45,19 @@ var dec_cells := {}
 func setup(r: Node, w: WorldGen) -> void:
 	race = r
 	world = w
-	p_pos.resize(MAX_P); p_vel.resize(MAX_P); p_life.resize(MAX_P); p_size.resize(MAX_P); p_type.resize(MAX_P); p_col.resize(MAX_P)
+	p_pos.resize(MAX_P); p_vel.resize(MAX_P); p_life.resize(MAX_P); p_size.resize(MAX_P); p_type.resize(MAX_P); p_col.resize(MAX_P); p_ang.resize(MAX_P); p_seed.resize(MAX_P)
 	var cube := BoxMesh.new()
 	cube.size = Vector3.ONE
 	var ball := SphereMesh.new()
 	ball.radius = 0.5; ball.height = 1.0; ball.radial_segments = 8; ball.rings = 4
 	mm_cube = _mm(cube, MAX_P, true)
-	mm_ball = _mm(ball, 64, true)
+	mm_ball = _mm_shader(ball, 64, preload("res://shaders/fx_eye.gdshader"), {})
+	var gib := preload("res://shaders/fx_gib.gdshader")
+	var drop := SphereMesh.new()
+	drop.radius = 0.5; drop.height = 1.0; drop.radial_segments = 10; drop.rings = 5
+	mm_blood = _mm_shader(drop, MAX_BLOOD, gib, {"ink": Color("7a0a18"), "rim": 0.16})
+	mm_lump = _mm_shader(_lump_mesh(), MAX_GIB, gib, {})
+	mm_bone = _mm_shader(_bone_mesh(), MAX_GIB, gib, {})
 	var pb := SphereMesh.new()
 	pb.radius = 0.5; pb.height = 1.0; pb.radial_segments = 10; pb.rings = 5
 	mm_puff = _mm_shader(pb, MAX_PUFF, preload("res://shaders/fx_puff.gdshader"), {})
@@ -56,14 +70,11 @@ func setup(r: Node, w: WorldGen) -> void:
 		_mm_shader(quad, MAX_FX, preload("res://shaders/fx_star.gdshader"), {"spikes": 14.0, "sharp": 9.0, "inner": 0.16}),
 		_mm_shader(plane, MAX_FX, preload("res://shaders/fx_ring.gdshader"), {}),
 	]
-	var disc := CylinderMesh.new()
-	disc.top_radius = 1.0; disc.bottom_radius = 1.0; disc.height = 0.01; disc.radial_segments = 10; disc.rings = 1
-	mm_dec = _mm(disc, MAX_D, false)
-	# Splats don't write depth: they're drawn in a fixed order on top of the
-	# ground, so overlapping ones never flicker; fences and karts still hide them.
-	var dm: StandardMaterial3D = (get_child(get_child_count() - 1) as MultiMeshInstance3D).material_override
-	dm.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	dm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA   # drawn after all solid geometry
+	# Splats don't write depth and are drawn after all solid geometry, in a fixed
+	# order on top of the ground, so overlapping ones never flicker.
+	var flat := PlaneMesh.new()
+	flat.size = Vector2(2, 2)
+	mm_dec = _mm_shader(flat, MAX_D, preload("res://shaders/fx_splat.gdshader"), {})
 
 func _mm(mesh: Mesh, n: int, lit: bool) -> MultiMesh:
 	var mm := MultiMesh.new()
@@ -104,6 +115,36 @@ func _mm_shader(mesh: Mesh, n: int, shader: Shader, params: Dictionary) -> Multi
 	add_child(mi)
 	return mm
 
+## A lumpy low-poly chunk (a ball with its points pushed in and out).
+func _lump_mesh() -> ArrayMesh:
+	var sm := SphereMesh.new()
+	sm.radius = 0.5; sm.height = 1.0; sm.radial_segments = 7; sm.rings = 4
+	var arr := sm.get_mesh_arrays()
+	var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	for i in vs.size():
+		var v := vs[i]
+		# hash of the position, so shared points move together and no cracks open
+		var h := fposmod(sin(v.x * 12.9898 + v.y * 78.233 + v.z * 37.719) * 43758.5453, 1.0)
+		vs[i] = v * (0.72 + 0.5 * h) * Vector3(1.15, 0.8, 0.95)
+	arr[Mesh.ARRAY_VERTEX] = vs
+	var m := ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	return m
+
+## A cartoon bone: a shaft with two knobs on each end (length 1 along Y).
+func _bone_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var shaft := CylinderMesh.new()
+	shaft.top_radius = 0.09; shaft.bottom_radius = 0.09; shaft.height = 0.8; shaft.radial_segments = 6; shaft.rings = 0
+	st.append_from(shaft, 0, Transform3D.IDENTITY)
+	var knob := SphereMesh.new()
+	knob.radius = 0.15; knob.height = 0.3; knob.radial_segments = 6; knob.rings = 3
+	for y: float in [-0.42, 0.42]:
+		for x: float in [-0.1, 0.1]:
+			st.append_from(knob, 0, Transform3D(Basis(), Vector3(x, y, 0)))
+	return st.commit()
+
 func reset() -> void:
 	fx.clear()
 	count = 0
@@ -115,6 +156,7 @@ func _add(p: Vector3, v: Vector3, type: int, col: Color, size: float, life: floa
 	if count >= MAX_P:
 		return
 	p_pos[count] = p; p_vel[count] = v; p_type[count] = type; p_col[count] = col; p_size[count] = size; p_life[count] = life
+	p_ang[count] = randf() * TAU; p_seed[count] = randf()
 	count += 1
 
 func spark(p: Vector3, col: Color) -> void:
@@ -197,31 +239,49 @@ func splat(p: Vector3, sp: Dictionary, dir_a: float) -> void:
 		return
 	var m := 2.2 if level == 2 else 1.0
 	var d := Vector3(cos(dir_a), 0, sin(dir_a))
-	for i in int(80 * m):
+	# a burst of blood in every direction...
+	for i in int(70 * m):
 		var a := randf() * TAU
 		var s := randf() * 14.0
-		_add(p, Vector3(cos(a) * s, randf_range(5, 28), sin(a) * s) + d * 6.0, 0, BLOOD[randi() % 4], randf_range(0.12, 0.28), 4.0)
-	for i in int(30 * m):
+		_add(p, Vector3(cos(a) * s, randf_range(5, 28), sin(a) * s) + d * 6.0, 0, BLOOD[randi() % 4], randf_range(0.14, 0.32), 4.0)
+	# ...a fast spray along the direction of the hit...
+	for i in int(34 * m):
 		var a := dir_a + randf_range(-0.45, 0.45)
 		var s := randf_range(12, 32)
-		_add(p, Vector3(cos(a) * s, randf_range(2, 10), sin(a) * s), 0, BLOOD[randi() % 4], randf_range(0.12, 0.2), 4.0)
-	for i in int(7 * m):
+		_add(p, Vector3(cos(a) * s, randf_range(2, 10), sin(a) * s), 0, BLOOD[randi() % 4], randf_range(0.12, 0.22), 4.0)
+	# ...and a slow fountain that rains down a moment later
+	for i in int(14 * m):
+		var a := randf() * TAU
+		_add(p, Vector3(cos(a) * 2.5, randf_range(28, 40), sin(a) * 2.5), 0, BLOOD[randi() % 4], randf_range(0.16, 0.26), 5.0)
+	# fur chunks in the racer's colours
+	for i in int(6 * m):
 		var a := randf() * TAU
 		var s := randf_range(4, 15)
 		var col: Color = [sp.fur2, sp.fur, sp.kart][i % 3]
-		_add(p, Vector3(cos(a) * s, randf_range(12, 35), sin(a) * s), 1, col, randf_range(0.3, 0.6), 9.0)
+		_add(p, Vector3(cos(a) * s, randf_range(12, 35), sin(a) * s), 1, col, randf_range(0.35, 0.6), 9.0)
+	# meat chunks
+	for i in int(6 * m):
+		var a := randf() * TAU
+		var s := randf_range(4, 16)
+		_add(p, Vector3(cos(a) * s, randf_range(10, 32), sin(a) * s) + d * 4.0, 9, MEAT[i % 4], randf_range(0.3, 0.62), 9.0)
+	# bones
+	for i in int(4 * m):
+		var a := randf() * TAU
+		var s := randf_range(5, 14)
+		_add(p, Vector3(cos(a) * s, randf_range(14, 34), sin(a) * s), 10, Color("fff7e8") if i % 3 else Color("f0dcc0"), randf_range(0.7, 1.15), 9.0)
 	for i in (4 if level == 2 else 2):
 		var a := randf() * TAU
-		_add(p, Vector3(cos(a) * 6.0, randf_range(18, 30), sin(a) * 6.0), 2, Color.WHITE, 0.28, 9.0)
-	if level == 2:
-		for i in 4:
-			var a := randf() * TAU
-			_add(p, Vector3(cos(a) * 7.0, randf_range(15, 28), sin(a) * 7.0), 1, Color("fff7e8"), 0.35, 9.0)
-	stain(Vector2(p.x, p.z), p.y, 1.1 * sqrt(m), 1.0)
+		_add(p, Vector3(cos(a) * 6.0, randf_range(18, 30), sin(a) * 6.0), 2, Color.WHITE, 0.3, 9.0)
+	stain(Vector2(p.x, p.z), p.y, 1.25 * sqrt(m), 1.0)
 	for i in int(5 * m):
-		stain(Vector2(p.x + randf_range(-2.5, 2.5), p.z + randf_range(-2.5, 2.5)), p.y, randf_range(0.35, 0.75), 0.9)
+		stain(Vector2(p.x + randf_range(-2.5, 2.5), p.z + randf_range(-2.5, 2.5)), p.y, randf_range(0.45, 0.9), 0.9)
+	# a long smear along the direction of the hit
+	for i in 3:
+		var off := 1.6 + i * 1.5
+		stain(Vector2(p.x + d.x * off, p.z + d.z * off), p.y, 0.9 - i * 0.18, 0.9, dir_a, 2.0)
 
-func stain(xz: Vector2, y: float, r: float, strength: float) -> void:
+## dir/stretch: pull the splat out along a direction (blood that landed while flying sideways).
+func stain(xz: Vector2, y: float, r: float, strength: float, dir := INF, stretch := 1.0) -> void:
 	if level == 0:
 		return
 	var nr := world.nearest_global(xz, 10.0)
@@ -238,12 +298,17 @@ func stain(xz: Vector2, y: float, r: float, strength: float) -> void:
 	var n := Vector3(-gx, 1.0, -gz).normalized()
 	var k := dec_n % MAX_D
 	var col: Color = BLOOD[randi() % 4].darkened(randf() * 0.2)
-	col.a = 1.0
-	var b := Basis(Vector3.UP, randf() * TAU).scaled(Vector3(r * randf_range(0.8, 1.25), 1, r * randf_range(0.6, 1.0)))
+	# the splat shape fills about half of its quad, so the quad is drawn bigger
+	var q := r * 1.7
+	var b := Basis(Vector3.UP, randf() * TAU) * Basis.from_scale(Vector3(q * randf_range(0.85, 1.2), 1, q * randf_range(0.75, 1.0)))
+	if dir != INF:
+		b = Basis(Vector3.UP, -dir) * Basis.from_scale(Vector3(q * stretch, 1, q * 0.8))
 	if n.y < 0.9999:
 		b = Basis(Quaternion(Vector3.UP, n)) * b
 	mm_dec.set_instance_transform(k, Transform3D(b, Vector3(xz.x, gy + 0.04, xz.y)))
-	mm_dec.set_instance_color(k, col.lerp(Color("5a0610"), 1.0 - strength))
+	col = col.lerp(Color("5a0610"), 1.0 - strength)
+	col.a = randf() * 0.98                      # the shader uses this as the splat's shape seed
+	mm_dec.set_instance_color(k, col)
 	dec_n += 1
 	mm_dec.visible_instance_count = mini(dec_n, MAX_D)
 	if strength > 0.5:
@@ -253,9 +318,11 @@ func track(xz: Vector2, y: float, a: float, s: float) -> void:
 	if level == 0:
 		return
 	var k := dec_n % MAX_D
-	var b := Basis(Vector3.UP, -a).scaled(Vector3(0.22, 1, 0.12))
+	var b := Basis(Vector3.UP, -a) * Basis.from_scale(Vector3(0.22, 1, 0.12))
 	mm_dec.set_instance_transform(k, Transform3D(b, Vector3(xz.x, y + 0.035, xz.y)))
-	mm_dec.set_instance_color(k, Color("8a0a14").lerp(Color("5a1018"), 1.0 - s))
+	var tc := Color("8a0a14").lerp(Color("5a1018"), 1.0 - s)
+	tc.a = 1.0                                   # plain oval
+	mm_dec.set_instance_color(k, tc)
 	dec_n += 1
 	mm_dec.visible_instance_count = mini(dec_n, MAX_D)
 
@@ -300,11 +367,21 @@ func _process(dt: float) -> void:
 			var nr := world.nearest_global(Vector2(pp.x, pp.z), WorldGen.WALL_OUT + 1.0 + WorldGen.XW_MAX)
 			if nr.x >= 0:
 				gy = maxf(world.ground(Vector2(pp.x, pp.z), nr).x, WorldGen.WATER)
-		if t == 1 and pp.y > gy + 0.2 and level > 0 and randf() < 0.35:
-			_add(pp, Vector3.ZERO, 0, BLOOD[1], 0.12, 3.0)
+		var chunk := t == 1 or t == 9 or t == 10
+		if chunk or t == 2:
+			# tumble while it is moving
+			p_ang[i] += (4.0 + p_seed[i] * 9.0) * dt * clampf(vv.length() / 6.0, 0.0, 1.0)
+		if chunk and pp.y > gy + 0.2 and level > 0 and randf() < dt * (26.0 if t == 9 else 14.0):
+			# drips: a drop left behind in the air, falling almost straight down
+			_add(pp, Vector3(vv.x * 0.15, minf(vv.y * 0.2, 0.0), vv.z * 0.15), 0, BLOOD[randi() % 4], randf_range(0.09, 0.15), 3.0)
 		if pp.y <= gy:
 			if t == 0:
-				stain(Vector2(pp.x, pp.z), gy, p_size[i] * 1.4 + 0.08, 0.8)
+				# flying sideways when it lands? leave a streak pointing that way
+				var hs := Vector2(vv.x, vv.z).length()
+				if hs > 5.0:
+					stain(Vector2(pp.x, pp.z), gy, p_size[i] * 1.1 + 0.06, 0.8, atan2(vv.z, vv.x), clampf(hs / 7.0, 1.3, 2.0))
+				else:
+					stain(Vector2(pp.x, pp.z), gy, p_size[i] * 1.3 + 0.06, 0.8)
 				_kill(i)
 				i -= 1
 				continue
@@ -317,8 +394,8 @@ func _process(dt: float) -> void:
 				vv.y *= -0.35
 				vv.x *= 0.6
 				vv.z *= 0.6
-				if t == 1 or t == 2:
-					stain(Vector2(pp.x, pp.z), gy, 0.32, 0.9)
+				if chunk or t == 2:
+					stain(Vector2(pp.x, pp.z), gy, 0.3 + p_size[i] * 0.4, 0.9)
 			else:
 				vv = Vector3(vv.x * 0.85, 0.0, vv.z * 0.85)
 		p_pos[i] = pp
@@ -328,13 +405,16 @@ func _process(dt: float) -> void:
 	var nc := 0
 	var nb := 0
 	var np := 0
+	var nbl := 0
+	var nl := 0
+	var nbo := 0
 	for j in count:
 		var s := p_size[j]
 		var t := p_type[j]
 		if t == 3 or t == 4 or t == 5:
 			s *= clampf(p_life[j] * 3.0, 0.2, 1.0)
 		var xf := Transform3D(Basis().scaled(Vector3(s, s, s)), p_pos[j])
-		if t >= 7:
+		if t == 7 or t == 8:
 			if np < MAX_PUFF:
 				var ps := p_size[j] * clampf(p_life[j] * (5.0 if t == 7 else 2.2), 0.0, 1.0)
 				mm_puff.set_instance_transform(np, Transform3D(Basis().scaled(Vector3(ps, ps, ps)), p_pos[j]))
@@ -350,10 +430,41 @@ func _process(dt: float) -> void:
 				var side := d.cross(Vector3.UP)
 				side = side.normalized() if side.length_squared() > 0.001 else Vector3.RIGHT
 				xf = Transform3D(Basis(side * s * 0.6, side.cross(d) * s * 0.6, d * s * clampf(sp * 0.35, 1.0, 6.0)), p_pos[j])
-		if t == 2 and nb < 64:
-			mm_ball.set_instance_transform(nb, xf)
-			mm_ball.set_instance_color(nb, Color.WHITE)
-			nb += 1
+		if t == 0:
+			# blood drops: teardrops stretched along the way they fall
+			if nbl < MAX_BLOOD:
+				var bv := p_vel[j]
+				var bs := bv.length()
+				if bs > 1.0:
+					var bd := bv / bs
+					var bside := bd.cross(Vector3.UP)
+					bside = bside.normalized() if bside.length_squared() > 0.001 else Vector3.RIGHT
+					xf = Transform3D(Basis(bside * s, bside.cross(bd) * s, bd * s * clampf(bs * 0.08, 1.0, 1.7)), p_pos[j])
+				mm_blood.set_instance_transform(nbl, xf)
+				mm_blood.set_instance_color(nbl, p_col[j])
+				nbl += 1
+			continue
+		if t == 1 or t == 9 or t == 10 or t == 2:
+			var sd := p_seed[j]
+			var rot := Basis(Vector3(sin(sd * 12.9), cos(sd * 7.3), sin(sd * 3.1 + 1.0)).normalized(), p_ang[j])
+			xf = Transform3D(rot * Basis.from_scale(Vector3(s, s, s)), p_pos[j] + Vector3(0, s * (0.16 if t == 10 else 0.42), 0))
+			if t == 2:
+				if nb < 64:
+					mm_ball.set_instance_transform(nb, xf)
+					mm_ball.set_instance_color(nb, Color.WHITE)
+					nb += 1
+			elif t == 10:
+				if nbo < MAX_GIB:
+					mm_bone.set_instance_transform(nbo, xf)
+					mm_bone.set_instance_color(nbo, p_col[j])
+					nbo += 1
+			elif nl < MAX_GIB:
+				mm_lump.set_instance_transform(nl, xf)
+				mm_lump.set_instance_color(nl, p_col[j])
+				nl += 1
+			continue
+		if false:
+			pass
 		else:
 			mm_cube.set_instance_transform(nc, xf)
 			mm_cube.set_instance_color(nc, p_col[j])
@@ -361,6 +472,9 @@ func _process(dt: float) -> void:
 	mm_cube.visible_instance_count = nc
 	mm_ball.visible_instance_count = nb
 	mm_puff.visible_instance_count = np
+	mm_blood.visible_instance_count = nbl
+	mm_lump.visible_instance_count = nl
+	mm_bone.visible_instance_count = nbo
 	# impact sprites: stars face the camera, rings lie on the ground
 	var cb: Basis = race.cam.global_basis if race.cam else Basis()
 	var ns := [0, 0, 0]
@@ -391,3 +505,4 @@ func _kill(i: int) -> void:
 	if i != count:
 		p_pos[i] = p_pos[count]; p_vel[i] = p_vel[count]; p_life[i] = p_life[count]
 		p_size[i] = p_size[count]; p_type[i] = p_type[count]; p_col[i] = p_col[count]
+		p_ang[i] = p_ang[count]; p_seed[i] = p_seed[count]

@@ -122,6 +122,8 @@ func _ready() -> void:
 		for a in uargs:
 			if a.begins_with("--menushot="):
 				add_child(load("res://tools/lobbyshot.gd").new())
+			if a.begins_with("--goretest="):
+				add_child.call_deferred(load("res://tools/gore_test.gd").new())
 			if a.begins_with("--fxtest="):
 				add_child.call_deferred(load("res://tools/fx_test.gd").new())
 			if a.begins_with("--beetest="):
