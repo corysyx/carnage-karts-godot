@@ -1,3 +1,20 @@
 [
-  {"asset_id": "c9676043-8b50-4723-bab6-8b3273f7aafa", "label": "cel smoke puff", "file": "assets/fx/smoke_puff.png", "sha12": "9bc4dfc9ffb2"}
+  {
+    "asset_id": "c9676043-8b50-4723-bab6-8b3273f7aafa",
+    "label": "cel smoke puff",
+    "file": "assets/fx/smoke_puff.png",
+    "sha12": "9bc4dfc9ffb2"
+  },
+  {
+    "asset_id": "d6b898f5-0fa5-4a00-8364-c90a363092fa",
+    "label": "cel boost flame",
+    "file": "assets/fx/flame.png",
+    "sha12": "a24756e20475"
+  },
+  {
+    "asset_id": "3127ffca-7146-433e-af94-ad5967fc65be",
+    "label": "cel hit star",
+    "file": "assets/fx/hit_star.png",
+    "sha12": "36e225365228"
+  }
 ]

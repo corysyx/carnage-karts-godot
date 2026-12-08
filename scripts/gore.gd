@@ -36,6 +36,7 @@ var mm_skid: MultiMesh
 var skid_n := 0
 const MAX_SKID := 420
 var mm_puff: MultiMesh
+var mm_flame: MultiMesh           # fire puffs (inky = 0) use the flame drawing instead of the cloud
 const MAX_PUFF := 260
 # anime impact sprites: 0 = hit star, 1 = electric burst, 2 = ground shockwave ring
 var mm_fx: Array[MultiMesh] = []
@@ -71,8 +72,9 @@ func setup(r: Node, w: WorldGen) -> void:
 	quad.size = Vector2(1, 1)
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(1, 1)
+	mm_flame = _mm_shader(pq, MAX_PUFF, preload("res://shaders/fx_sprite.gdshader"), {"tex": preload("res://assets/fx/flame.png")})
 	mm_fx = [
-		_mm_shader(quad, MAX_FX, preload("res://shaders/fx_star.gdshader"), {}),
+		_mm_shader(quad, MAX_FX, preload("res://shaders/fx_star_sprite.gdshader"), {"tex": preload("res://assets/fx/hit_star.png")}),
 		_mm_shader(quad, MAX_FX, preload("res://shaders/fx_star.gdshader"), {"spikes": 14.0, "sharp": 9.0, "inner": 0.16}),
 		_mm_shader(plane, MAX_FX, preload("res://shaders/fx_ring.gdshader"), {}),
 	]
@@ -431,6 +433,7 @@ func _process(dt: float) -> void:
 	var nc := 0
 	var nb := 0
 	var np := 0
+	var nf := 0
 	var cam_b: Basis = race.cam.global_basis if race.cam else Basis()
 	var nbl := 0
 	var nl := 0
@@ -442,15 +445,25 @@ func _process(dt: float) -> void:
 			s *= clampf(p_life[j] * 3.0, 0.2, 1.0)
 		var xf := Transform3D(Basis().scaled(Vector3(s, s, s)), p_pos[j])
 		if t == 7 or t == 8:
-			if np < MAX_PUFF:
+			if np + nf < MAX_PUFF:
 				var ps := p_size[j] * clampf(p_life[j] * (5.0 if t == 7 else 2.2), 0.0, 1.0)
 				# each puff keeps its own roll, and turns slowly as it drifts
-				var roll := p_seed[j] * TAU + p_life[j] * (1.5 if p_seed[j] > 0.5 else -1.5)
-				mm_puff.set_instance_transform(np, Transform3D(cam_b * Basis(Vector3(0, 0, 1), roll) * Basis.from_scale(Vector3(ps, ps, 1)), p_pos[j]))
 				var pc := p_col[j]
+				var fire := pc.a < 0.05
 				pc.a = 1.0
-				mm_puff.set_instance_color(np, pc)
-				np += 1
+				if fire:
+					# flames stay upright (tips up) and just flicker side to side
+					var wob := sin(p_life[j] * 40.0 + p_seed[j] * 9.0) * 0.25 + (p_seed[j] - 0.5) * 0.5
+					var fs := ps * 1.25
+					mm_flame.set_instance_transform(nf, Transform3D(cam_b * Basis(Vector3(0, 0, 1), wob) * Basis.from_scale(Vector3(fs * (1.0 if p_seed[j] > 0.5 else -1.0), fs, 1)), p_pos[j]))
+					mm_flame.set_instance_color(nf, pc)
+					nf += 1
+				else:
+					# each cloud keeps its own roll, and turns slowly as it drifts
+					var roll := p_seed[j] * TAU + p_life[j] * (1.5 if p_seed[j] > 0.5 else -1.5)
+					mm_puff.set_instance_transform(np, Transform3D(cam_b * Basis(Vector3(0, 0, 1), roll) * Basis.from_scale(Vector3(ps, ps, 1)), p_pos[j]))
+					mm_puff.set_instance_color(np, pc)
+					np += 1
 			continue
 		if t == 3:
 			# sparks stretch into streaks along the way they fly
@@ -503,6 +516,7 @@ func _process(dt: float) -> void:
 	mm_cube.visible_instance_count = nc
 	mm_ball.visible_instance_count = nb
 	mm_puff.visible_instance_count = np
+	mm_flame.visible_instance_count = nf
 	mm_blood.visible_instance_count = nbl
 	mm_lump.visible_instance_count = nl
 	mm_bone.visible_instance_count = nbo
@@ -522,6 +536,8 @@ func _process(dt: float) -> void:
 		var tt: float = 1.0 - f[4] / f[5]
 		var ease := 1.0 - pow(1.0 - tt, 3.0)
 		var sz: float = lerpf(f[2], f[3], ease)
+		if kind == 0:
+			sz *= 1.0 - smoothstep(0.55, 1.0, tt)        # the drawn star snaps out, then shrinks to nothing
 		var b := Basis(Vector3.UP, f[7]) * Basis.from_scale(Vector3(sz, 1, sz)) if kind == 2 else cb * Basis(Vector3(0, 0, 1), f[7]) * Basis.from_scale(Vector3(sz, sz, 1))
 		var col: Color = f[6]
 		col.a = tt
