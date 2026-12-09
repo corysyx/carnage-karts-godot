@@ -1,0 +1,14 @@
+{
+  "name": "Carnage Karts",
+  "short_name": "Carnage Karts",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#1a1023",
+  "theme_color": "#1a1023",
+  "icons": [
+    { "src": "index.icon.png", "sizes": "128x128", "type": "image/png" },
+    { "src": "index.apple-touch-icon.png", "sizes": "180x180", "type": "image/png" }
+  ]
+}
