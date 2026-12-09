@@ -1,0 +1,15 @@
+[remap]
+
+importer="effekseer.resource"
+type="Resource"
+uid="uid://bqmo57uob0guf"
+path="res://.godot/imported/ms_slash01.efkmodel-320b76eb8b4d22821553f10399aa889d.res"
+
+[deps]
+
+source_file="res://efk/fx/Meshes/ms_slash01.efkmodel"
+dest_files=["res://.godot/imported/ms_slash01.efkmodel-320b76eb8b4d22821553f10399aa889d.res"]
+
+[params]
+
+compress=true

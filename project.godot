@@ -49,4 +49,4 @@ environment/defaults/default_clear_color=Color(1, 0.88, 0.95, 1)
 
 [editor_plugins]
 
-enabled=PackedStringArray("res://addons/proton_scatter/plugin.cfg", "res://addons/asset_placer/plugin.cfg")
+enabled=PackedStringArray("res://addons/effekseer/plugin.cfg", "res://addons/proton_scatter/plugin.cfg", "res://addons/asset_placer/plugin.cfg")

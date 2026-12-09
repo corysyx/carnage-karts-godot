@@ -1,0 +1,15 @@
+[remap]
+
+importer="effekseer.resource"
+type="Resource"
+uid="uid://svddx5ayulm2"
+path="res://.godot/imported/ms_wind01.efkmodel-dcc6799073b78e55b2c48fb1b118f5dd.res"
+
+[deps]
+
+source_file="res://efk/fx/Meshes/ms_wind01.efkmodel"
+dest_files=["res://.godot/imported/ms_wind01.efkmodel-dcc6799073b78e55b2c48fb1b118f5dd.res"]
+
+[params]
+
+compress=true

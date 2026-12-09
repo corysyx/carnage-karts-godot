@@ -1,0 +1,15 @@
+[remap]
+
+importer="effekseer.resource"
+type="Resource"
+uid="uid://d3d3chwcjvt41"
+path="res://.godot/imported/mt_barrior01.efkmat-f5fe695fab9071305b4f7293fa0a6023.res"
+
+[deps]
+
+source_file="res://efk/fx/Materials/mt_barrior01.efkmat"
+dest_files=["res://.godot/imported/mt_barrior01.efkmat-f5fe695fab9071305b4f7293fa0a6023.res"]
+
+[params]
+
+compress=true

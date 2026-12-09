@@ -225,9 +225,41 @@ func zap(p: Vector3, col: Color, size := 3.2) -> void:
 func ring(p: Vector3, col: Color, size := 4.0, life := 0.35) -> void:
 	_sprite(2, p + Vector3(0, 0.08, 0), size * 0.2, size, life, col)
 
+# ---- Effekseer test: effects made in the Effekseer editor, played through its plugin.
+var efk_ok := ClassDB.class_exists("EffekseerEmitter3D")
+var efk_cache := {}
+var efk_live: Array = []          # [node, seconds left]
+var efk_played := 0
+
+## Plays an Effekseer effect once at a point. Returns false if the plugin isn't in this build.
+func efk(name: String, p: Vector3, size := 1.0, life := 3.0) -> bool:
+	if not efk_ok:
+		return false
+	if not efk_cache.has(name):
+		efk_cache[name] = load("res://efk/fx/%s.efkefc" % name)
+	if efk_cache[name] == null:
+		return false
+	if efk_live.size() >= 10:      # keep it light on phones: drop the oldest
+		efk_live[0][0].queue_free()
+		efk_live.remove_at(0)
+	var e: Node3D = ClassDB.instantiate("EffekseerEmitter3D")
+	e.set("effect", efk_cache[name])
+	add_child(e)
+	e.global_position = p
+	e.scale = Vector3.ONE * size
+	e.call("play")
+	efk_live.append([e, life])
+	efk_played += 1
+	return true
+
 ## Layered cel explosion: flash star, shockwave, white-hot core, fire, then smoke.
 func explosion(p: Vector3, n := 26) -> void:
 	var k := clampf(n / 26.0, 0.45, 1.2)
+	if efk("ef_fire03", p - Vector3(0, 0.4, 0), 0.34 * k, 3.5):
+		efk("ef_fire02", p, 0.5 * k, 1.5)
+		impact(p, Color("ffd23f"), 4.2 * k)
+		ring(p - Vector3(0, 0.25, 0), Color("ffb347"), 6.0 * k)
+		return
 	impact(p, Color("ffd23f"), 4.2 * k)
 	ring(p - Vector3(0, 0.25, 0), Color("ffb347"), 6.0 * k)
 	puff(p, Vector3.ZERO, Color.WHITE, 1.5 * k, 0.16)
@@ -387,6 +419,13 @@ func blood_near(xz: Vector2) -> bool:
 	return dec_cells.has(Vector2i(floori(xz.x), floori(xz.y)))
 
 func _process(dt: float) -> void:
+	var ei := efk_live.size() - 1
+	while ei >= 0:
+		efk_live[ei][1] -= dt
+		if efk_live[ei][1] <= 0.0:
+			efk_live[ei][0].queue_free()
+			efk_live.remove_at(ei)
+		ei -= 1
 	if race == null or race.paused:
 		return
 	dt = minf(dt, 0.05)

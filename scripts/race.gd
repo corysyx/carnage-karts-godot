@@ -34,6 +34,8 @@ var gas_press_cd := 9.0
 var shake := 0.0
 var hit_flash := 0.0
 var zap_flash := 0.0
+var efk_demo: bool = OS.has_feature("web") and str(JavaScriptBridge.eval("new URLSearchParams(location.search).has('efkdemo') ? '1' : ''", true)) == "1"
+var efk_demo_t := 1.0
 var buzz_t := 0.0
 var cam_a := 0.0
 var cam_h := 5.0
@@ -134,6 +136,8 @@ func _ready() -> void:
 				add_child.call_deferred(load("res://tools/concept_test.gd").new())
 			if a.begins_with("--goretest="):
 				add_child.call_deferred(load("res://tools/gore_test.gd").new())
+			if a.begins_with("--efktest="):
+				add_child.call_deferred(load("res://tools/efk_test.gd").new())
 			if a.begins_with("--fxtest="):
 				add_child.call_deferred(load("res://tools/fx_test.gd").new())
 			if a.begins_with("--beetest="):
@@ -759,6 +763,7 @@ func zap_kart(k: Kart, by: Kart) -> void:
 		k.drift_tier = 0
 	var p3 := Vector3(k.pos.x, k.z + 0.8, k.pos.y)
 	gore.sparkle(p3, 30, [Color("7fd6ff"), Color("fff6a0"), Color.WHITE])
+	gore.efk("ef_lightning03", p3 - Vector3(0, 0.8, 0), 0.45, 2.0)
 	gore.zap(p3, Color("7fd6ff"), 4.5)
 	gore.zap(p3, Color("fff36e"), 3.0)
 	gore.ring(p3 - Vector3(0, 0.7, 0), Color("7fd6ff"), 5.0)
@@ -956,6 +961,14 @@ func _process(dt: float) -> void:
 	msgs = msgs.filter(func(m): return m.t > 0.0)
 	shake = maxf(0.0, shake - dt * 1.4)
 	hit_flash = maxf(0.0, hit_flash - dt * 1.8)
+	# Effekseer test build: add ?efkdemo to the address to set off an explosion ahead every few seconds
+	if efk_demo and state == "race" and player:
+		efk_demo_t -= dt
+		if efk_demo_t <= 0.0:
+			efk_demo_t = 4.0
+			var ef: Vector2 = player.forward()
+			gore.explosion(Vector3(player.pos.x + ef.x * 9.0, player.z + 0.8, player.pos.y + ef.y * 9.0))
+			print("EFK demo: plugin=", gore.efk_ok, " played=", gore.efk_played, " live=", gore.efk_live.size())
 	zap_flash = maxf(0.0, zap_flash - dt * 1.5)
 	# electric sparks crackle around shocked karts
 	for k in racers:

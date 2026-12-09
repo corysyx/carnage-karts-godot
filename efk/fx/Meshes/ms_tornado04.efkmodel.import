@@ -1,0 +1,15 @@
+[remap]
+
+importer="effekseer.resource"
+type="Resource"
+uid="uid://cafscf2v3ql27"
+path="res://.godot/imported/ms_tornado04.efkmodel-c7aee745a43efca38b1d0ba83dc29994.res"
+
+[deps]
+
+source_file="res://efk/fx/Meshes/ms_tornado04.efkmodel"
+dest_files=["res://.godot/imported/ms_tornado04.efkmodel-c7aee745a43efca38b1d0ba83dc29994.res"]
+
+[params]
+
+compress=true
