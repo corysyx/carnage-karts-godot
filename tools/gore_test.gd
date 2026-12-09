@@ -35,12 +35,21 @@ func _process(dt: float) -> void:
 				_shot("g_b"); step = 3
 		3:
 			if t > 3.2:
-				print("GORETEST particles=", r.gore.count, " decals=", r.gore.dec_n)
 				var g = r.gore
-				print("GORETEST bone faces=", g.mm_bone.mesh.get_faces().size() / 3, " lump faces=", g.mm_lump.mesh.get_faces().size() / 3, " vis bone=", g.mm_bone.visible_instance_count, " lump=", g.mm_lump.visible_instance_count, " lump aabb=", g.mm_lump.mesh.get_aabb())
-				for i in g.count:
-					if g.p_type[i] in [1, 9, 10]:
-						var pp: Vector3 = g.p_pos[i]
-						var nr: Vector3 = r.world.nearest_global(Vector2(pp.x, pp.z), 12.0)
-						print("GORETEST  type=", g.p_type[i], " size=", snappedf(g.p_size[i], 0.01), " y-ground=", snappedf(pp.y - r.world.ground(Vector2(pp.x, pp.z), nr).x, 0.01), " life=", snappedf(g.p_life[i], 0.1))
-				_shot("g_c"); get_tree().quit()
+				var rest := 0
+				var low := 0
+				for b in g.bodies:
+					var bp: Vector3 = b[0].global_position
+					var nr: Vector3 = r.world.nearest_global(Vector2(bp.x, bp.z), 30.0)
+					var gy: float = r.world.ground(Vector2(bp.x, bp.z), nr).x if nr.x >= 0 else r.world.terrain_h(bp.x, bp.z)
+					if absf(bp.y - gy) < 0.9:
+						rest += 1
+					if bp.y < gy - 1.0:
+						low += 1
+				print("GORETEST jolt=", g.phys_on, " bodies=", g.bodies.size(), " resting on the ground=", rest, " fallen through=", low, " engine=", ProjectSettings.get_setting("physics/3d/physics_engine"))
+				_shot("g_c"); step = 4
+		4:
+			# drive the kart through the pile
+			P.pos += P.forward() * 9.0 * dt
+			if t > 4.2:
+				_shot("g_d"); get_tree().quit()

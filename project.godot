@@ -39,6 +39,10 @@ look_back={"deadzone": 0.5, "events": [Object(InputEventKey,"resource_local_to_s
 
 pointing/emulate_mouse_from_touch=true
 
+[physics]
+
+3d/physics_engine="Jolt Physics"
+
 [rendering]
 
 renderer/rendering_method="gl_compatibility"

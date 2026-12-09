@@ -1245,6 +1245,7 @@ func _build_fences() -> void:
 				for ry: float in [0.28, 0.72]:
 					rails.append(Transform3D(rb, Vector3(mid.x, gm + ry, mid.y)))
 	_build_wall_shadows(path, {"picket": 1.0, "candy": 1.15, "snow": 0.85, "tyres": 0.8}.get(style, 1.0))
+	wall_path = path
 	if style != "picket":
 		_build_wall(style, path)
 		return
@@ -1262,6 +1263,48 @@ func _build_fences() -> void:
 	_multimesh(railm, rails, toon(_c("fence").lerp(_c("post"), 0.45)), "FenceRails")
 
 ## Crisp shadow strip along every wall, falling away from the sun (baked once).
+var wall_path: Array = []
+
+## Physics test: solid ground, road and walls for loose bodies (gibs) to land on and
+## bounce off. Karts don't use this; they keep their own hand-written handling.
+func build_colliders() -> void:
+	var sb := StaticBody3D.new()
+	sb.name = "Colliders"
+	sb.collision_layer = 1
+	sb.collision_mask = 0
+	var pm := PhysicsMaterial.new()
+	pm.friction = 0.9
+	pm.bounce = 0.2
+	sb.physics_material_override = pm
+	add_child(sb)
+	for nm in ["Terrain", "Road"]:
+		var mi := get_node_or_null(nm) as MeshInstance3D
+		if mi and mi.mesh:
+			var cs := CollisionShape3D.new()
+			cs.shape = mi.mesh.create_trimesh_shape()
+			sb.add_child(cs)
+	# walls: a thin vertical strip along each fence line
+	var faces := PackedVector3Array()
+	for side in wall_path.size():
+		var prev = null
+		for e in wall_path[side]:
+			if e == null:
+				prev = null
+				continue
+			var b: Vector3 = e[0]
+			if prev != null and (prev as Vector3).distance_to(b) < 3.0:
+				var a: Vector3 = prev
+				var up := Vector3(0, 1.1, 0)
+				faces.append_array([a, b, b + up, a, b + up, a + up])
+			prev = b
+	if faces.size() > 0:
+		var ws := ConcavePolygonShape3D.new()
+		ws.backface_collision = true
+		ws.set_faces(faces)
+		var wc := CollisionShape3D.new()
+		wc.shape = ws
+		sb.add_child(wc)
+
 func _build_wall_shadows(path: Array, height: float) -> void:
 	# a little longer than the real sun angle would give: reads better from the kart
 	var off := sun_fall() * 1.5 * height

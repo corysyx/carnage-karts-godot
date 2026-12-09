@@ -34,6 +34,8 @@ var gas_press_cd := 9.0
 var shake := 0.0
 var hit_flash := 0.0
 var zap_flash := 0.0
+var gib_demo: bool = OS.has_feature("web") and str(JavaScriptBridge.eval("new URLSearchParams(location.search).has('gibdemo') ? '1' : ''", true)) == "1"
+var gib_demo_t := 1.5
 var buzz_t := 0.0
 var cam_a := 0.0
 var cam_h := 5.0
@@ -218,6 +220,8 @@ func load_map(i: int) -> void:
 	world = WorldGen.new()
 	add_child(world)
 	world.build(Tracks.THEMES[map_idx])
+	if gore.phys_on:
+		world.build_colliders()
 	if autotest:
 		print("map %s built in %d ms (lap %.0f m)" % [Tracks.THEMES[map_idx].name, Time.get_ticks_msec() - t0, world.N * WorldGen.SPACING])
 	Env.apply_theme(Tracks.THEMES[map_idx])
@@ -1045,6 +1049,18 @@ func _process(dt: float) -> void:
 	msgs = msgs.filter(func(m): return m.t > 0.0)
 	shake = maxf(0.0, shake - dt * 1.4)
 	hit_flash = maxf(0.0, hit_flash - dt * 1.8)
+	# Physics test build: add ?gibdemo to the address for a splat ahead of you every few seconds
+	if gib_demo and state == "race" and player:
+		gib_demo_t -= dt
+		if gib_demo_t <= 0.0:
+			gib_demo_t = 5.0
+			var gf: Vector2 = player.forward()
+			gore.splat(Vector3(player.pos.x + gf.x * 12.0, player.z + 0.8, player.pos.y + gf.y * 12.0), player.sp, player.a)
+			var low := 0
+			for b in gore.bodies:
+				if b[0].global_position.y < player.z - 8.0:
+					low += 1
+			print("GIB demo: jolt=", gore.phys_on, " bodies=", gore.bodies.size(), " fallen through=", low)
 	zap_flash = maxf(0.0, zap_flash - dt * 1.5)
 	# electric sparks crackle around shocked karts
 	for k in racers:

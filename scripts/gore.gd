@@ -173,6 +173,7 @@ func halo(p: Vector3, col: Color, size: float, strength := 0.5) -> void:
 	halos.append([p, col, size])
 
 func reset() -> void:
+	_clear_bodies()
 	fx.clear()
 	skid_n = 0
 	mm_skid.visible_instance_count = 0
@@ -181,7 +182,84 @@ func reset() -> void:
 	dec_cells.clear()
 	mm_dec.visible_instance_count = 0
 
+# ---- Physics test: chunks, bones and eyeballs are real rigid bodies (Jolt)
+var phys_on: bool = str(ProjectSettings.get_setting("physics/3d/physics_engine", "")) == "Jolt Physics"
+var bodies: Array = []            # [RigidBody3D, type, colour, size, seconds left, was falling, drip timer]
+const MAX_BODIES := 40
+var kart_bodies := {}             # kart -> AnimatableBody3D, so karts knock the pieces about
+var gib_mat: PhysicsMaterial
+
+func _spawn_body(p: Vector3, v: Vector3, type: int, col: Color, size: float, life: float) -> void:
+	if bodies.size() >= MAX_BODIES:
+		bodies[0][0].queue_free()
+		bodies.remove_at(0)
+	if gib_mat == null:
+		gib_mat = PhysicsMaterial.new()
+		gib_mat.bounce = 0.35
+		gib_mat.friction = 0.8
+	var rb := RigidBody3D.new()
+	rb.collision_layer = 2
+	rb.collision_mask = 3
+	rb.mass = 0.6 if type == 10 else 1.0
+	rb.physics_material_override = gib_mat
+	rb.linear_damp = 0.05
+	rb.angular_damp = 0.4
+	rb.continuous_cd = true
+	var cs := CollisionShape3D.new()
+	if type == 10:
+		var cap := CapsuleShape3D.new()
+		cap.radius = 0.13 * size
+		cap.height = 1.0 * size
+		cs.shape = cap
+	else:
+		var sph := SphereShape3D.new()
+		sph.radius = (0.5 if type == 2 else 0.38) * size
+		cs.shape = sph
+	rb.add_child(cs)
+	add_child(rb)
+	rb.global_position = p + Vector3(randf_range(-0.3, 0.3), randf_range(0.0, 0.4), randf_range(-0.3, 0.3))
+	rb.linear_velocity = v * 0.55
+	rb.angular_velocity = Vector3(randf_range(-9, 9), randf_range(-9, 9), randf_range(-9, 9))
+	bodies.append([rb, type, col, size, minf(life, 9.0) + 5.0, false, 0.0])
+
+func _clear_bodies() -> void:
+	for b in bodies:
+		b[0].queue_free()
+	bodies.clear()
+
+## Karts get a solid box that follows them, so driving through a pile scatters it.
+func _physics_process(_dt: float) -> void:
+	if not phys_on or race == null:
+		return
+	for k in race.racers:
+		if not kart_bodies.has(k) or not is_instance_valid(kart_bodies[k]):
+			var ab := AnimatableBody3D.new()
+			ab.collision_layer = 1
+			ab.collision_mask = 0
+			ab.sync_to_physics = false
+			var bs := BoxShape3D.new()
+			bs.size = Vector3(1.5, 1.0, 2.3)
+			var c := CollisionShape3D.new()
+			c.shape = bs
+			c.position = Vector3(0, 0.55, 0)
+			ab.add_child(c)
+			add_child(ab)
+			kart_bodies[k] = ab
+		var ab2: AnimatableBody3D = kart_bodies[k]
+		if is_instance_valid(k) and k.ko <= 0.0:
+			ab2.global_transform = Transform3D(Basis(Vector3.UP, atan2(-cos(k.a), -sin(k.a))), Vector3(k.pos.x, k.z, k.pos.y))
+		else:
+			ab2.global_position = Vector3(0, -200, 0)
+	for k in kart_bodies.keys():
+		if not is_instance_valid(k) or not race.racers.has(k):
+			if is_instance_valid(kart_bodies[k]):
+				kart_bodies[k].queue_free()
+			kart_bodies.erase(k)
+
 func _add(p: Vector3, v: Vector3, type: int, col: Color, size: float, life: float) -> void:
+	if phys_on and (type == 1 or type == 9 or type == 10 or type == 2) and level > 0:
+		_spawn_body(p, v, type, col, size, life)
+		return
 	if count >= MAX_P:
 		return
 	if type == 3:
@@ -529,6 +607,49 @@ func _process(dt: float) -> void:
 			mm_cube.set_instance_transform(nc, xf)
 			mm_cube.set_instance_color(nc, p_col[j])
 			nc += 1
+	# rigid-body gibs: drawn with the same chunk, bone and eyeball models
+	var bi := bodies.size() - 1
+	while bi >= 0:
+		var bd: Array = bodies[bi]
+		var rb: RigidBody3D = bd[0]
+		bd[4] -= dt
+		if bd[4] <= 0.0 or rb.global_position.y < -50.0:
+			rb.queue_free()
+			bodies.remove_at(bi)
+			bi -= 1
+			continue
+		var bv := rb.linear_velocity
+		var bp := rb.global_position
+		# a splat where it first lands, and at each hard bounce after
+		if bd[5] and bv.y > -0.5:
+			stain(Vector2(bp.x, bp.z), bp.y - 0.3 * float(bd[3]), 0.3 + float(bd[3]) * 0.4, 0.9)
+		bd[5] = bv.y < -3.0
+		# drips while it flies
+		if bv.length() > 3.0 and bd[1] != 2:
+			bd[6] += dt
+			if bd[6] > (0.04 if bd[1] == 9 else 0.07):
+				bd[6] = 0.0
+				_add(bp, Vector3(bv.x * 0.15, minf(bv.y * 0.2, 0.0), bv.z * 0.15), 0, BLOOD[randi() % 4], randf_range(0.09, 0.15), 3.0)
+		var shrink := clampf(float(bd[4]) * 2.0, 0.0, 1.0)
+		var sz: float = float(bd[3]) * shrink
+		var bx := Transform3D(rb.global_basis * Basis.from_scale(Vector3(sz, sz, sz)), bp)
+		if bd[1] == 2:
+			if nb < 64:
+				mm_ball.set_instance_transform(nb, bx)
+				mm_ball.set_instance_color(nb, Color.WHITE)
+				nb += 1
+		elif bd[1] == 10:
+			if nbo < MAX_GIB:
+				mm_bone.set_instance_transform(nbo, bx)
+				mm_bone.set_instance_color(nbo, bd[2])
+				nbo += 1
+		elif nl < MAX_GIB:
+			mm_lump.set_instance_transform(nl, bx)
+			mm_lump.set_instance_color(nl, bd[2])
+			nl += 1
+		bi -= 1
+	mm_lump.visible_instance_count = nl
+	mm_bone.visible_instance_count = nbo
 	mm_cube.visible_instance_count = nc
 	mm_ball.visible_instance_count = nb
 	# puffs: far ones first so they layer properly, each fading and changing size with age

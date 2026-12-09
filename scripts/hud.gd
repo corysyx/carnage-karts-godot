@@ -319,7 +319,7 @@ func _build_title() -> void:
 	fsb.pressed.connect(toggle_fullscreen)
 	o.add_child(fsb)
 	# build stamp, bottom-right: shows which update this device is running
-	var ver := _label("update " + BuildInfo.STAMP + " UTC", 13, Color(1, 1, 1, 0.55), 4)
+	var ver := _label("PHYSICS GIBS TEST  " + BuildInfo.STAMP + " UTC", 13, Color(1, 0.9, 0.4, 0.9), 4)
 	ver.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
 	ver.position -= Vector2(12, 8)
 	ver.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
