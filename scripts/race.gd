@@ -134,6 +134,8 @@ func _ready() -> void:
 				add_child.call_deferred(load("res://tools/concept_test.gd").new())
 			if a.begins_with("--goretest="):
 				add_child.call_deferred(load("res://tools/gore_test.gd").new())
+			if a.begins_with("--loadtest="):
+				add_child.call_deferred(load("res://tools/load_test.gd").new())
 			if a.begins_with("--fxtest="):
 				add_child.call_deferred(load("res://tools/fx_test.gd").new())
 			if a.begins_with("--beetest="):
@@ -412,6 +414,12 @@ func start_race() -> void:
 		Sfx.play("get")
 	_spawn_racers(false)
 	state = "countdown"
+	if not autotest:
+		# a short loading screen first: everything gets drawn once behind it, so the
+		# browser compiles its shaders now instead of stuttering mid-race
+		state = "loading"
+		load_f = 0
+		load_t = 0.0
 	cd = 3.99
 	last_num = 4
 	gas_press_cd = 9.0
@@ -422,6 +430,78 @@ func start_race() -> void:
 	hit_flash = 0.0
 	cam_a = player.a
 	hud.on_race_start()
+
+var load_f := 0               # frames spent on the loading screen
+var load_t := 0.0
+var warmed := false           # shaders are compiled once per visit; later loads are short
+const LOAD_FRAMES := 14
+
+func load_progress() -> float:
+	return clampf(maxf(float(load_f) / LOAD_FRAMES, 0.0) * minf(1.0, load_t / (0.5 if warmed else 1.1)), 0.0, 1.0)
+
+## Runs behind the loading screen. Each frame shows another batch of things the race
+## will need (effects, every item, shield, jets, bees), a few metres ahead of the
+## camera, so they are all drawn at least once. Then it tidies up and starts the countdown.
+func _warm_up(dt: float) -> void:
+	load_f += 1
+	load_t += dt
+	var f := player.forward()
+	var here := Vector3(player.pos.x + f.x * 7.0, player.z + 0.8, player.pos.y + f.y * 7.0)
+	var side := Vector3(-f.y, 0, f.x)
+	match load_f:
+		2:
+			gore.explosion(here)
+			gore.goo(here + side * 2.0)
+			gore.pop(here - side * 2.0, Color("ffe36e"))
+			gore.zap(here + Vector3(0, 1, 0), Color("7fd6ff"))
+		3:
+			var lv: int = gore.level
+			for l in [1, 0]:
+				gore.level = l
+				gore.splat(here + side * float(l), player.sp, player.a)
+			gore.level = lv
+			gore.skid(here - side, here + side)
+			gore.halo(here, Color.WHITE, 2.0)
+		4:
+			var i := 0
+			for it in ["rocket", "saw", "mine", "slime", "fakebox"]:
+				var q := Vector2(here.x, here.z) + Vector2(side.x, side.z) * (float(i) - 2.0) * 1.5
+				_spawn_proj(it, q, player.z + 0.6, player.a, 0.0, player, 5.0, {"pid": -100 - i, "warm": true})
+				i += 1
+		5:
+			for k in racers:
+				k.shield = 1.0
+				k.boost = 1.0
+				k.swarm_vis = 1.0
+				k.swarm_t = 0.0
+		6:
+			gore.explosion(here + Vector3(0, 0.5, 0), 14)
+			if gore.get("efk_ok"):                    # (only in the Effekseer test build)
+				gore.call("efk", "ef_lightning03", here, 0.45, 1.0)
+	if load_f >= LOAD_FRAMES and load_t >= (0.5 if warmed else 1.1):
+		# tidy up and go
+		for i in range(projectiles.size() - 1, -1, -1):
+			if projectiles[i].get("warm", false):
+				projectiles[i].node.queue_free()
+				projectiles.remove_at(i)
+		for k in racers:
+			k.shield = 0.0
+			k.boost = 0.0
+			k.swarm = 0.0
+			k.swarm_vis = 0.0
+			k.smear_len = 0.0
+		gore.reset()
+		var live = gore.get("efk_live")
+		if live != null:
+			for e in live:
+				e[0].queue_free()
+			live.clear()
+		msgs.clear()
+		shake = 0.0
+		hit_flash = 0.0
+		zap_flash = 0.0
+		warmed = true
+		state = "countdown"
 
 ## Final finishing order with estimated times for racers still on track.
 func final_rows() -> Array:
@@ -866,6 +946,15 @@ func _process(dt: float) -> void:
 		var img := get_viewport().get_texture().get_image()
 		img.save_png("%s/shot_%02d.png" % [shot_dir, int(shots[0])])
 		shots.pop_front()
+	if state == "loading":
+		_warm_up(dt)
+		if state == "loading":
+			# nothing moves and nothing can be hit while loading: just draw
+			for k in racers:
+				k.sync_visual(dt)
+			_follow_cam(dt)
+			hud.queue_redraw()
+			return
 	if state == "countdown":
 		cd -= dt
 		hud.start_meter_tick(dt)

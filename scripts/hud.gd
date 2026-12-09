@@ -685,6 +685,7 @@ func _build_settings() -> void:
 
 # ------------------------------------------------------------------ flow
 func on_race_start() -> void:
+	load_tip = randi()
 	start_meter_reset()
 	for k in screens:
 		screens[k].visible = false
@@ -1168,6 +1169,38 @@ func _draw_swarm() -> void:
 		var y: float = 40.0 + fposmod(float(i) * 37.0, 150.0) + sin(ph * 3.1) * 14.0
 		_bee_icon(Vector2(x, y) * u, 0.9 + 0.35 * float(i % 3), float(int(race.t * 30.0 + i) % 2))
 
+# ------------------------------------------------------------------ loading screen
+const LOAD_TIPS := ["Hold DRIFT into a bend, let go on blue, orange or pink sparks for a boost.",
+	"In 1st place you only get traps: slime, mines and Zap Boxes.",
+	"A Zap Box spins the wrong way and its question marks are upside down.",
+	"Look back while holding an item to fire it behind you.",
+	"A Bubble Shield blocks rockets, saws, Zap Boxes and bees.",
+	"Hit the dash panels at the foot of a hill to fly up it.",
+	"Turning into a banked corner gives you extra grip."]
+var load_tip := 0
+
+## Covers the screen while the race warms up behind it.
+func _draw_loading() -> void:
+	var th: Dictionary = Tracks.THEMES[race.map_idx]
+	draw_rect(Rect2(0, 0, W * u, 225.0 * u), Color("1a1023"))
+	# soft stripes in the track's sky colour
+	var sky := Tracks.col(th, "sky_top")
+	for i in 7:
+		var x := fposmod(i * 70.0 + race.t * 25.0, W + 140.0) - 100.0
+		draw_colored_polygon(PackedVector2Array([Vector2(x, 0) * u, Vector2(x + 28, 0) * u, Vector2(x - 32, 225) * u, Vector2(x - 60, 225) * u]), Color(sky.r, sky.g, sky.b, 0.1))
+	T(String(th.name), W * 0.5, 84, 30, HORIZONTAL_ALIGNMENT_CENTER, YELLOW)
+	T("%s  ·  %d lap%s" % [race.SPEED_NAME[race.speed_class], race.laps, "" if race.laps == 1 else "s"], W * 0.5, 104, 10, HORIZONTAL_ALIGNMENT_CENTER, Color.WHITE)
+	# progress bar
+	var bw := 170.0
+	var bx := W * 0.5 - bw * 0.5
+	var pr: float = race.load_progress()
+	draw_rect(Rect2((bx - 2) * u, 126 * u, (bw + 4) * u, 14 * u), INKC)
+	draw_rect(Rect2(bx * u, 128 * u, bw * u, 10 * u), Color(1, 1, 1, 0.14))
+	draw_rect(Rect2(bx * u, 128 * u, bw * pr * u, 10 * u), Color("ff4f8b"))
+	draw_rect(Rect2(bx * u, 128 * u, bw * pr * u, 3.5 * u), Color("ff8fb5"))
+	T("Getting the race ready...", W * 0.5, 152, 8, HORIZONTAL_ALIGNMENT_CENTER, Color(1, 1, 1, 0.8))
+	T("TIP: " + LOAD_TIPS[load_tip % LOAD_TIPS.size()], W * 0.5, 196, 8, HORIZONTAL_ALIGNMENT_CENTER, Color("ffd2a0"))
+
 # ------------------------------------------------------------------ start meter
 ## Phone start boost: during the countdown a meter swings back and forth.
 ## Tap it once; the closer to the middle of the green, the bigger the boost at GO.
@@ -1242,6 +1275,9 @@ func _draw() -> void:
 	var vs := get_viewport_rect().size
 	u = vs.y / 225.0
 	W = vs.x / u
+	if race.state == "loading":
+		_draw_loading()
+		return
 	# screen blood
 	for s in screen_blood:
 		var a := clampf(s.life / 1.2, 0.0, 1.0) * 0.88
