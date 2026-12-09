@@ -236,7 +236,7 @@ func efk(name: String, p: Vector3, size := 1.0, life := 3.0) -> bool:
 	if not efk_ok:
 		return false
 	if not efk_cache.has(name):
-		efk_cache[name] = load("res://efk/fx/%s.efkefc" % name)
+		efk_cache[name] = load(name if name.begins_with("res://") else "res://efk/fx/%s.efkefc" % name)
 	if efk_cache[name] == null:
 		return false
 	if efk_live.size() >= 10:      # keep it light on phones: drop the oldest
@@ -255,9 +255,8 @@ func efk(name: String, p: Vector3, size := 1.0, life := 3.0) -> bool:
 ## Layered cel explosion: flash star, shockwave, white-hot core, fire, then smoke.
 func explosion(p: Vector3, n := 26) -> void:
 	var k := clampf(n / 26.0, 0.45, 1.2)
-	if efk("ef_fire03", p - Vector3(0, 0.4, 0), 0.34 * k, 3.5):
-		efk("ef_fire02", p, 0.5 * k, 1.5)
-		impact(p, Color("ffd23f"), 4.2 * k)
+	# the explosion made in the Effekseer editor (star, flames, smoke), plus a ground ring
+	if efk("res://efk/user/a/b/explosion.efkefc", p + Vector3(0, 0.3, 0), 1.0 * k, 2.5):
 		ring(p - Vector3(0, 0.25, 0), Color("ffb347"), 6.0 * k)
 		return
 	impact(p, Color("ffd23f"), 4.2 * k)

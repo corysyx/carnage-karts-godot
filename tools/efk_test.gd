@@ -21,7 +21,7 @@ func _process(dt: float) -> void:
 		return
 	t += dt
 	r.hud.visible = false
-	var batches := [["ef_fire01", "ef_fire02", "ef_fire03"], ["ef_parts_hit01", "ef_parts_hit02", "ef_lightning01"], ["ef_lightning02", "ef_lightning03", "ef_wind02"]]
+	var batches := [["user"], ["user"]]
 	if step >= batches.size() * 3:
 		get_tree().quit()
 		return
@@ -30,16 +30,16 @@ func _process(dt: float) -> void:
 	if ph == 0:
 		var f: Vector2 = P.forward()
 		var side := Vector2(-f.y, f.x)
-		for i in 3:
+		for i in 1:
 			var e = ClassDB.instantiate("EffekseerEmitter3D")
-			e.effect = load("res://efk/fx/%s.efkefc" % batches[b][i])
+			e.effect = load("res://efk/user/a/b/explosion.efkefc")
 			r.add_child(e)
-			var q: Vector2 = P.pos + f * 9.0 + side * (float(i) - 1.0) * 5.0
-			e.global_position = Vector3(q.x, P.z + 0.6, q.y)
-			e.scale = Vector3.ONE * 0.4
+			var q: Vector2 = P.pos + f * 9.0
+			e.global_position = Vector3(q.x, P.z + 1.2, q.y)
+			e.scale = Vector3.ONE * (1.0 if b == 0 else 0.4)
 			e.play()
 		step += 1; t = 0
-	elif t > [0.0, 0.3, 0.9][ph]:
+	elif t > [0.0, 0.12, 0.45][ph]:
 		_shot("b%d_%d" % [b, ph])
 		step += 1
 		if ph == 2:

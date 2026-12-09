@@ -1,0 +1,17 @@
+[remap]
+
+importer="effekseer.effect"
+type="Resource"
+uid="uid://cf6ovj2aw76n6"
+path="res://.godot/imported/explosion.efkefc-04eebe82f93b2985c893f8e6b7bc17ad.res"
+
+[deps]
+
+source_file="res://efk/user/a/b/explosion.efkefc"
+dest_files=["res://.godot/imported/explosion.efkefc-04eebe82f93b2985c893f8e6b7bc17ad.res"]
+
+[params]
+
+scale=1.0
+data_type=0
+compress=true
