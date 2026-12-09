@@ -256,7 +256,7 @@ func efk(name: String, p: Vector3, size := 1.0, life := 3.0) -> bool:
 func explosion(p: Vector3, n := 26) -> void:
 	var k := clampf(n / 26.0, 0.45, 1.2)
 	# the explosion made in the Effekseer editor (star, flames, smoke), plus a ground ring
-	if efk("res://efk/user/a/b/explosion.efkefc", p + Vector3(0, 0.3, 0), 1.0 * k, 2.5):
+	if efk("res://efk/CarnageFX/explosion.efkefc", p + Vector3(0, 0.3, 0), 1.0 * k, 2.5):
 		ring(p - Vector3(0, 0.25, 0), Color("ffb347"), 6.0 * k)
 		return
 	impact(p, Color("ffd23f"), 4.2 * k)

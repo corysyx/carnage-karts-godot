@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://mq8uj35p74fa"
-path="res://.godot/imported/d6b898f5-0fa5-4a00-8364-c90a363092fa.png-4bb2695979c18a25b9296883dd2d9e78.ctex"
+uid="uid://c7tm43u2g6odx"
+path="res://.godot/imported/flame.png-f1f877bc17d1dfc151ea1aa8cfb9cefe.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://efk/user/d6b898f5-0fa5-4a00-8364-c90a363092fa.png"
-dest_files=["res://.godot/imported/d6b898f5-0fa5-4a00-8364-c90a363092fa.png-4bb2695979c18a25b9296883dd2d9e78.ctex"]
+source_file="res://efk/CarnageFX/Textures/flame.png"
+dest_files=["res://.godot/imported/flame.png-f1f877bc17d1dfc151ea1aa8cfb9cefe.ctex"]
 
 [params]
 

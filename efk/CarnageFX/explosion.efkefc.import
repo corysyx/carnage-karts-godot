@@ -1,0 +1,17 @@
+[remap]
+
+importer="effekseer.effect"
+type="Resource"
+uid="uid://8slsddhhjgn0"
+path="res://.godot/imported/explosion.efkefc-8f1ef9202d5c85da0b2aeb5a69963985.res"
+
+[deps]
+
+source_file="res://efk/CarnageFX/explosion.efkefc"
+dest_files=["res://.godot/imported/explosion.efkefc-8f1ef9202d5c85da0b2aeb5a69963985.res"]
+
+[params]
+
+scale=1.0
+data_type=0
+compress=true

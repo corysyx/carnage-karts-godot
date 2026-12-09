@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://dl7o2reev50h7"
-path="res://.godot/imported/3127ffca-7146-433e-af94-ad5967fc65be.png-eadce9fed997440b22394ccf6c8c4391.ctex"
+uid="uid://datbsxui52ny1"
+path="res://.godot/imported/star.png-a3340159fedcbccb5b74c854db8786cd.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://efk/user/3127ffca-7146-433e-af94-ad5967fc65be.png"
-dest_files=["res://.godot/imported/3127ffca-7146-433e-af94-ad5967fc65be.png-eadce9fed997440b22394ccf6c8c4391.ctex"]
+source_file="res://efk/CarnageFX/Textures/star.png"
+dest_files=["res://.godot/imported/star.png-a3340159fedcbccb5b74c854db8786cd.ctex"]
 
 [params]
 

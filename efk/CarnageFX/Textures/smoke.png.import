@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://bwmfex28jakw8"
-path="res://.godot/imported/c9676043-8b50-4723-bab6-8b3273f7aafa.png-d266460ac62f9ba24055a4594f6e1112.ctex"
+uid="uid://deisxa31k02w5"
+path="res://.godot/imported/smoke.png-20011a148feb752d3e145cc8d106d586.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://efk/user/c9676043-8b50-4723-bab6-8b3273f7aafa.png"
-dest_files=["res://.godot/imported/c9676043-8b50-4723-bab6-8b3273f7aafa.png-d266460ac62f9ba24055a4594f6e1112.ctex"]
+source_file="res://efk/CarnageFX/Textures/smoke.png"
+dest_files=["res://.godot/imported/smoke.png-20011a148feb752d3e145cc8d106d586.ctex"]
 
 [params]
 

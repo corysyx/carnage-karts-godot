@@ -32,7 +32,7 @@ func _process(dt: float) -> void:
 		var side := Vector2(-f.y, f.x)
 		for i in 1:
 			var e = ClassDB.instantiate("EffekseerEmitter3D")
-			e.effect = load("res://efk/user/a/b/explosion.efkefc")
+			e.effect = load("res://efk/CarnageFX/explosion.efkefc")
 			r.add_child(e)
 			var q: Vector2 = P.pos + f * 9.0
 			e.global_position = Vector3(q.x, P.z + 1.2, q.y)
