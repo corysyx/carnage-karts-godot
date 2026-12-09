@@ -299,12 +299,21 @@ func _gen_track() -> void:
 	var n_cp: int = theme.get("cps", 14)
 	var size: float = theme.get("size", 108.0)
 	var wob: float = theme.get("wobble", 0.35)
-	var hairpins: float = theme.get("hairpins", 0.18)
-	var min_r: float = theme.get("min_r", 12.0)
+	var hairpins: float = theme.get("hairpins", 0.1)
+	# corners no tighter than this, and no two stretches of road closer than min_gap
+	# (the road is 7 m wide each side, plus kerb, verge and wall)
+	var min_r: float = theme.get("min_r", 20.0)
+	var min_gap: float = theme.get("min_gap", 36.0)
 	var smooth_passes: int = theme.get("smooth", 3)
 	var good := PackedVector2Array()
 	var best_score := -INF
-	for attempt in 60:
+	if theme.has("path"):
+		# a ready-made centre line (the random circuit below, with its corners opened out)
+		var pcps: Array[Vector2] = []
+		for v: Vector2 in theme.path:
+			pcps.append(v)
+		good = _smooth_loop(_spline_loop(pcps), 8, 2)
+	for attempt in (0 if theme.has("path") else 60):
 		var sx := rng.randf_range(0.8, 1.2)
 		var sz := 2.0 - sx
 		var cps: Array[Vector2] = []
@@ -319,11 +328,11 @@ func _gen_track() -> void:
 		var rmin := _min_radius(pts)
 		var gap := _min_gap(pts)
 		var length := pts.size() * SPACING
-		var score := minf(rmin - min_r, (gap - 20.0) * 0.5) - absf(length - 780.0) * 0.01
+		var score := minf(rmin - min_r, (gap - min_gap) * 0.5) - absf(length - 780.0) * 0.01
 		if score > best_score:
 			best_score = score
 			good = pts
-		if rmin >= min_r and gap >= 20.0 and length > 650.0 and length < 950.0:
+		if rmin >= min_r and gap >= min_gap and length > 650.0 and length < 950.0:
 			break
 	# start/finish goes in the middle of the straightest stretch
 	var n := good.size()
@@ -461,7 +470,7 @@ func _gen_track_layout() -> void:
 	for v: Vector2 in raw:
 		lo = lo.min(v)
 		hi = hi.max(v)
-	lay_c = (lo + hi) * 0.5
+	lay_c = lay.get("center", (lo + hi) * 0.5)
 	var cps: Array[Vector2] = []
 	for v: Vector2 in raw:
 		cps.append(_px(v))
@@ -696,6 +705,30 @@ func nearest_global(p: Vector2, radius := 16.0) -> Vector3:
 			var key := Vector2i(cx + dx, cz + dz)
 			if buckets.has(key):
 				for i in buckets[key]:
+					var d := p.distance_squared_to(P[i])
+					if d < bd:
+						bd = d
+						best = i
+	if best < 0:
+		return Vector3(-1, INF, 0)
+	return _refine(p, best)
+
+## Nearest track sample that belongs to a different stretch of road than `idx`
+## (more than 70 m away along the lap). Returns like nearest_global, x = -1 if none.
+func nearest_other(p: Vector2, idx: int, radius := 24.0) -> Vector3:
+	var best := -1
+	var bd := radius * radius
+	var cx := floori(p.x / BK)
+	var cz := floori(p.y / BK)
+	var rr := int(ceil(radius / BK))
+	for dx in range(-rr, rr + 1):
+		for dz in range(-rr, rr + 1):
+			var key := Vector2i(cx + dx, cz + dz)
+			if buckets.has(key):
+				for i in buckets[key]:
+					var gap := absi(i - idx)
+					if mini(gap, N - gap) < 140:
+						continue
 					var d := p.distance_squared_to(P[i])
 					if d < bd:
 						bd = d

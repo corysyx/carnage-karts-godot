@@ -40,6 +40,17 @@ func _init() -> void:
 		for k in w.N:
 			mb = maxf(mb, absf(w.bank[k]))
 		print("   banked corners: %d (max %.0f deg); road edges overlapping another stretch: %d" % [w.banked_corners, rad_to_deg(atan(mb)), overlap])
+		# closest approach between two different stretches of track, measured edge to edge
+		var edge_gap := INF
+		var at := -1
+		for k in range(0, w.N, 3):
+			var ng2: Vector3 = w.nearest_other(w.P[k], k, 60.0)
+			if ng2.x >= 0:
+				var g: float = w.P[k].distance_to(w.P[int(ng2.x)]) - (WorldGen.HALF + w.xw[k]) - (WorldGen.HALF + w.xw[int(ng2.x)])
+				if g < edge_gap:
+					edge_gap = g
+					at = k
+		print("   tightest corner radius %.1f m; closest two stretches of road come edge to edge: %.1f m (sample %d)" % [w._min_radius(w.P), edge_gap, at])
 		print("   wide road: %d%% of the lap, up to +%.1f m each side; %d dash panels (%d uphill)" % [100 * wd / w.N, mx, w.pads.size(), w.uphill_pads])
 		w.queue_free()
 	quit()
