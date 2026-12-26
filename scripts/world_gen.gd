@@ -913,8 +913,7 @@ func _bake_at(ix: int, iz: int) -> float:
 func _build_terrain() -> void:
 	var shade_tint := Color(0.6, 0.58, 0.78)
 	_bake_ground()
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var sts := {}
 	var grass_a := _c("grass_a")
 	var grass_b := _c("grass_b")
 	var sand := _c("sand")
@@ -924,6 +923,7 @@ func _build_terrain() -> void:
 		for ix in gnx - 1:
 			var x0 := -ext_x + ix * grid
 			var z0 := -ext_z + iz * grid
+			var st := _chunk_st(sts, _chunk_of(x0 + grid * 0.5, z0 + grid * 0.5))
 			var v00 := Vector3(x0, hgrid[iz * gnx + ix], z0)
 			var v10 := Vector3(x0 + grid, hgrid[iz * gnx + ix + 1], z0)
 			var v01 := Vector3(x0, hgrid[(iz + 1) * gnx + ix], z0 + grid)
@@ -955,8 +955,6 @@ func _build_terrain() -> void:
 				if sh > 0.0:
 					col = col.lerp(col * shade_tint, 0.6 * sh)
 				_tri_up(st, a, b, c, col)
-	var mi := MeshInstance3D.new()
-	mi.mesh = st.commit()
 	var tm := toon(Color.WHITE, true)
 	# No rim ink on the ground: from the low kart camera, dips behind the
 	# fences are seen nearly edge-on and filled with dark ink. The depth-ink
@@ -964,9 +962,7 @@ func _build_terrain() -> void:
 	tm.set_shader_parameter("rim_ink", 0.0)
 	tm.set_shader_parameter("shadow_band", 0.85)
 	tm.set_shader_parameter("shadow_tint", Color(0.78, 0.74, 0.92))
-	mi.material_override = tm
-	mi.name = "Terrain"
-	add_child(mi)
+	_add_chunks(sts, tm, "Terrain")
 	# far ground so there's no void past the terrain edge
 	var far := MeshInstance3D.new()
 	var pm := PlaneMesh.new()
@@ -994,8 +990,7 @@ func _quad_up(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, c
 
 # ------------------------------------------------------------------ road
 func _build_road() -> void:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var sts := {}
 	var asphalt := _c("asphalt")
 	var asphalt2 := asphalt.lightened(0.06)
 	var red := Color("eb4060")
@@ -1017,6 +1012,7 @@ func _build_road() -> void:
 		kerb_cols = [Color("2f63c4"), Color("ffffff")]
 	for i in N:
 		var j := (i + 1) % N
+		var st := _chunk_st(sts, int(i * SPACING / CHUNK))
 		var na := Vector2(-T[i].y, T[i].x)
 		var nb := Vector2(-T[j].y, T[j].x)
 		for sd: float in [-1.0, 1.0]:
@@ -1078,11 +1074,7 @@ func _build_road() -> void:
 			var d2 := P[j] + nb * -0.12
 			_quad_up(st, Vector3(a2.x, road_y(i, -0.12) + 0.02, a2.y), Vector3(b2.x, road_y(i, 0.12) + 0.02, b2.y),
 				Vector3(c2.x, road_y(j, 0.12) + 0.02, c2.y), Vector3(d2.x, road_y(j, -0.12) + 0.02, d2.y), line_col)
-	var mi := MeshInstance3D.new()
-	mi.mesh = st.commit()
-	mi.material_override = toon(Color.WHITE)
-	mi.name = "Road"
-	add_child(mi)
+	_add_chunks(sts, toon(Color.WHITE), "Road")
 	if candy:
 		_build_sprinkles()
 	elif ice:
@@ -1146,7 +1138,7 @@ func _build_ice_detail() -> void:
 	for e in sets:
 		var mat := toon(e[1])
 		mat.set_shader_parameter("shadow_band", 1.0)
-		_multimesh(pm, e[0], mat, e[2])
+		_multimesh(pm, e[0], mat, e[2], DETAIL_FAR)
 
 ## Rainbow sprinkles scattered over the chocolate road (flat, so they cost very little).
 func _build_sprinkles() -> void:
@@ -1174,22 +1166,76 @@ func _build_sprinkles() -> void:
 	for k in cols.size():
 		var mat := toon(cols[k])
 		mat.set_shader_parameter("shadow_band", 1.0)
-		_multimesh(pm, sets[k], mat, "Sprinkles%d" % k)
+		_multimesh(pm, sets[k], mat, "Sprinkles%d" % k, DETAIL_FAR)
 
 # ------------------------------------------------------------------ fences
-func _multimesh(mesh: Mesh, xforms: Array[Transform3D], mat: Material, nm: String) -> MultiMeshInstance3D:
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.mesh = mesh
-	mm.instance_count = xforms.size()
-	for k in xforms.size():
-		mm.set_instance_transform(k, xforms[k])
+## The map is cut into square chunks (metres) so whole pieces behind the camera or
+## off to the side can be skipped. Smaller = less wasted drawing, more draw calls.
+static var CHUNK := 90.0
+static var INK_FAR := 110.0      # outlines past this are thinner than a pixel, so they are not drawn
+const DETAIL_FAR := 90.0        # sprinkles, frost flecks: gone in the fog past this
+const SMALL_FAR := 170.0        # cones and bush-sized things
+
+func _chunk_of(x: float, z: float) -> Vector2i:
+	return Vector2i(floori((x + ext_x) / CHUNK), floori((z + ext_z) / CHUNK))
+
+## Many copies of one mesh, one batch per map chunk. `far` > 0 hides chunks beyond
+## that distance (measured to the chunk's middle, so half a chunk is added on).
+func _multimesh(mesh: Mesh, xforms: Array[Transform3D], mat: Material, nm: String, far := 0.0, split := true) -> void:
+	var cells := {}
+	for xf in xforms:
+		var key := _chunk_of(xf.origin.x, xf.origin.z) if split else Vector2i.ZERO
+		if not cells.has(key):
+			cells[key] = [] as Array[Transform3D]
+		cells[key].append(xf)
+	# the same material without its outline pass, for chunks far away
+	var plain: Material = null
+	if split and mat.next_pass != null:
+		plain = mat.duplicate()
+		plain.next_pass = null
+	for key: Vector2i in cells:
+		var list: Array[Transform3D] = cells[key]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = mesh
+		mm.instance_count = list.size()
+		for k in list.size():
+			mm.set_instance_transform(k, list[k])
+		var end := far + CHUNK * 0.7 if far > 0.0 else 0.0
+		if plain == null:
+			_add_batch(mm, mat, "%s_%d_%d" % [nm, key.x, key.y], 0.0, end)
+			continue
+		var swap := INK_FAR + CHUNK * 0.5
+		_add_batch(mm, mat, "%s_%d_%d" % [nm, key.x, key.y], 0.0, swap)
+		_add_batch(mm, plain, "%sFar_%d_%d" % [nm, key.x, key.y], swap, end)
+
+func _add_batch(mm: MultiMesh, mat: Material, nm: String, from: float, to: float) -> void:
 	var mmi := MultiMeshInstance3D.new()
 	mmi.multimesh = mm
 	mmi.material_override = mat
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.extra_cull_margin = 0.5          # room for the ink outline shell
+	mmi.visibility_range_begin = from
+	mmi.visibility_range_end = to
 	mmi.name = nm
 	add_child(mmi)
-	return mmi
+
+## One MeshInstance3D per chunk from a set of SurfaceTools, all sharing a material.
+func _add_chunks(sts: Dictionary, mat: Material, nm: String) -> void:
+	for key in sts:
+		var mi := MeshInstance3D.new()
+		mi.mesh = (sts[key] as SurfaceTool).commit()
+		mi.material_override = mat
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.name = "%s_%s" % [nm, str(key).validate_node_name()]
+		add_child(mi)
+
+func _chunk_st(sts: Dictionary, key: Variant) -> SurfaceTool:
+	if not sts.has(key):
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		sts[key] = st
+	return sts[key]
 
 func _basis_along(t: Vector2) -> Basis:
 	var x := Vector3(t.x, 0, t.y)
@@ -1265,9 +1311,7 @@ func _build_fences() -> void:
 func _build_wall_shadows(path: Array, height: float) -> void:
 	# a little longer than the real sun angle would give: reads better from the kart
 	var off := sun_fall() * 1.5 * height
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var quads := 0
+	var sts := {}
 	for side in 2:
 		var prev = null
 		for e in path[side]:
@@ -1278,6 +1322,7 @@ func _build_wall_shadows(path: Array, height: float) -> void:
 			if prev != null:
 				var a: Vector3 = prev
 				if a.distance_to(b) < 3.0:
+					var st := _chunk_st(sts, _chunk_of(a.x, a.z))
 					var pts := []
 					for p3: Vector3 in [a, b]:
 						var q := Vector2(p3.x, p3.z) + off
@@ -1300,16 +1345,8 @@ func _build_wall_shadows(path: Array, height: float) -> void:
 							st.set_color(Color(1, 1, 1, 0.45))
 							st.set_uv(Vector2(0.5, 0.5))
 							st.add_vertex(v)
-					quads += 1
 			prev = b
-	if quads == 0:
-		return
-	var mi := MeshInstance3D.new()
-	mi.mesh = st.commit()
-	mi.material_override = shadow_mat(false, 0.9)
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi.name = "WallShadows"
-	add_child(mi)
+	_add_chunks(sts, shadow_mat(false, 0.9), "WallShadows")
 
 ## Themed barriers along the fence line (Meadow Loop keeps its picket fence).
 func _build_wall(style: String, path: Array) -> void:
@@ -1812,8 +1849,8 @@ func _build_roadside() -> void:
 		ring.bottom_radius = 0.16
 		ring.height = 0.1
 		ring.radial_segments = 8
-		_multimesh(cone, cones, toon(Color("ff7a1a"), true, 0.03), "Cones")
-		_multimesh(ring, rings, toon(Color("fffdf5"), true, 0.0), "ConeStripes")
+		_multimesh(cone, cones, toon(Color("ff7a1a"), true, 0.03), "Cones", SMALL_FAR)
+		_multimesh(ring, rings, toon(Color("fffdf5"), true, 0.0), "ConeStripes", SMALL_FAR)
 	if not banner_xf.is_empty():
 		var bm := BoxMesh.new()
 		bm.size = Vector3(5.0, 0.95, 0.08)
@@ -2019,13 +2056,12 @@ func _build_trees() -> void:
 	stick.top_radius = 0.1; stick.bottom_radius = 0.12; stick.height = 1.8; stick.radial_segments = 6
 	var bush := SphereMesh.new()
 	bush.radius = 0.8; bush.height = 1.4; bush.radial_segments = 7; bush.rings = 4
-	for m in [_multimesh(trunk, trunks, toon(_c("trunk"), true, 0.03), "Trunks"),
-			_multimesh(pine, pines, toon(_c("pine_col"), true, 0.05), "Pines"),
-			_multimesh(ball, rounds, toon(_c("round_col"), true, 0.05), "RoundTrees"),
-			_multimesh(stick, sticks, toon(Color("fff4fa"), true, 0.03), "CandySticks"),
-			_multimesh(cball, candy, toon(_c("candy_col"), true, 0.05), "CandyTrees"),
-			_multimesh(bush, bushes, toon(_c("bush_col"), true, 0.04), "Bushes")]:
-		m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_multimesh(trunk, trunks, toon(_c("trunk"), true, 0.03), "Trunks")
+	_multimesh(pine, pines, toon(_c("pine_col"), true, 0.05), "Pines")
+	_multimesh(ball, rounds, toon(_c("round_col"), true, 0.05), "RoundTrees")
+	_multimesh(stick, sticks, toon(Color("fff4fa"), true, 0.03), "CandySticks")
+	_multimesh(cball, candy, toon(_c("candy_col"), true, 0.05), "CandyTrees")
+	_multimesh(bush, bushes, toon(_c("bush_col"), true, 0.04), "Bushes", SMALL_FAR)
 
 # ------------------------------------------------------------------ distant scenery
 func _build_scenery() -> void:
@@ -2053,14 +2089,14 @@ func _build_scenery() -> void:
 	hm.radius = 1.0; hm.height = 2.0; hm.radial_segments = 9; hm.rings = 5
 	var fh := toon(Color(String(theme.hills[0])), true)
 	fh.set_shader_parameter("rim_ink", 0.2)
-	_multimesh(hm, hills, fh, "FarHills")
-	_multimesh(hm, hills2, toon(Color(String(theme.hills[1])), true), "FarHills2")
+	_multimesh(hm, hills, fh, "FarHills", 0.0, false)
+	_multimesh(hm, hills2, toon(Color(String(theme.hills[1])), true), "FarHills2", 0.0, false)
 	var cm := SphereMesh.new()
 	cm.radius = 1.0; cm.height = 2.0; cm.radial_segments = 8; cm.rings = 5
 	var cmat := toon(Color("ffffff"), true)
 	cmat.set_shader_parameter("shadow_band", 0.92)
 	cmat.set_shader_parameter("shadow_tint", Color("e8dcff"))
-	_multimesh(cm, clouds, cmat, "Clouds")
+	_multimesh(cm, clouds, cmat, "Clouds", 0.0, false)
 
 ## Track shape only (no meshes), for menu previews.
 static func preview(th: Dictionary) -> PackedVector2Array:

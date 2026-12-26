@@ -82,6 +82,7 @@ var pid_n := 0
 func _ready() -> void:
 	randomize()
 	settings.load("user://settings.cfg")
+	_perf_flags()
 	gore_level = settings.get_value("game", "gore", 1)
 	selected = settings.get_value("game", "critter", 0)
 	laps = settings.get_value("game", "laps", 3)
@@ -187,6 +188,37 @@ func _ready() -> void:
 			JavaScriptBridge.eval("history.replaceState(null, '', location.pathname)", true)
 			net.join(jc)
 			hud.show_screen("lobby")
+
+## Speed checks in the web build: ?fps=1 shows the frame rate, ?chunks=off draws
+## the whole map every frame like before the map was cut into chunks.
+func _perf_flags() -> void:
+	var q := ""
+	if OS.has_feature("web"):
+		q = str(JavaScriptBridge.eval("location.search", true))
+	else:
+		q = " ".join(OS.get_cmdline_user_args())
+	if "chunks=off" in q:
+		WorldGen.CHUNK = 100000.0
+		WorldGen.INK_FAR = 100000.0
+	if "fps=1" in q:
+		var layer := CanvasLayer.new()
+		layer.layer = 50
+		add_child(layer)
+		var l := Label.new()
+		l.position = Vector2(12, 90)
+		l.add_theme_font_size_override("font_size", 26)
+		l.add_theme_constant_override("outline_size", 8)
+		l.add_theme_color_override("font_outline_color", Color.BLACK)
+		layer.add_child(l)
+		var t := Timer.new()
+		t.wait_time = 0.5
+		t.autostart = true
+		t.process_mode = Node.PROCESS_MODE_ALWAYS
+		add_child(t)
+		t.timeout.connect(func() -> void:
+			l.text = "%d fps   %dk triangles   %d draws" % [Engine.get_frames_per_second(),
+				int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)) / 1000,
+				int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))])
 
 func save_settings() -> void:
 	settings.set_value("game", "critter", selected)
