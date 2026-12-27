@@ -823,6 +823,14 @@ func _build_settings() -> void:
 	_seg(right, "Resolution:", ["50%", "70%", "85%", "100%"], RES_SCALES.find(float(st.get_value("video", "res", 1.0))) if RES_SCALES.has(float(st.get_value("video", "res", 1.0))) else 3, func(i): set_res(RES_SCALES[i]))
 	_seg(right, "Anti-aliasing:", ["Off", "On"], 1 if st.get_value("video", "aa", true) else 0, func(i): set_aa(i == 1))
 	_seg(right, "CRT filter:", ["Off", "On"], 1 if st.get_value("video", "crt", true) else 0, func(i): set_crt(i == 1))
+	right.add_child(_label("Joypad", 22, Color("ffd2a0"), 6))
+	Pad.rumble_on = st.get_value("input", "rumble", true)
+	_seg(right, "Rumble:", ["Off", "On"], 1 if Pad.rumble_on else 0, func(i):
+		Pad.stop_rumble()
+		Pad.rumble_on = i == 1
+		st.set_value("input", "rumble", i == 1)
+		st.save("user://settings.cfg")
+		Pad.rumble("pad"))
 	var hb := _hbox(12)
 	var back := _button("Back", Color("6c5ce7"), 22)
 	back.pressed.connect(go_back)

@@ -894,6 +894,7 @@ func zap_kart(k: Kart, by: Kart) -> void:
 		fx.event("hit")
 		shake = 0.5
 		zap_flash = 1.0
+		Pad.rumble("zap")
 		msg("ZAPPED! " + ("That was your own Zap Box!" if by == k else "It was a fake item box!"), Color("7fd6ff"), 3.0)
 	elif by and by.is_player:
 		msg(k.sp.name + " got zapped!", Color("7fd6ff"))
@@ -923,6 +924,7 @@ func splat_kart(k: Kart, by: Kart, type: String, dir_a: float) -> void:
 	if k.is_player:
 		shake = 0.7
 		hit_flash = 1.0
+		Pad.rumble("ko")
 		hud.add_screen_blood(14 if gore_level == 2 else 9, true)
 		msg(who + " " + (KILL_LINES.pick_random() if gore_level > 0 else "bonked you!"), Color("ff8a9a"), 3.0)
 	else:

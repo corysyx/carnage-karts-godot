@@ -66,6 +66,17 @@ func _init() -> void:
 	check("start pauses", r.paused)
 	await tap(JOY_BUTTON_START)
 	check("start resumes", not r.paused)
+	Pad.stop_rumble(); Pad.last_rumble = ""
+	r.fx.event("boost")
+	check("boost rumbles", Pad.last_rumble == "boost")
+	Pad.rumble("drift", 1.0)
+	check("weak buzz does not cut a strong one", Pad.last_rumble == "boost")
+	Pad.rumble("ko")
+	check("knock-out beats boost", Pad.last_rumble == "ko")
+	Pad.stop_rumble(); Pad.last_rumble = ""; Pad.rumble_on = false
+	r.fx.event("hit")
+	check("rumble off means off", Pad.last_rumble == "")
+	Pad.rumble_on = true
 	Input.joy_connection_changed.emit(0, false)
 	await wait(3)
 	check("unplugging pauses the race", r.paused and not Pad.on)

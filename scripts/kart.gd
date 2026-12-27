@@ -480,11 +480,14 @@ func _drift(dt: float, inp: Dictionary, thr: float, st: float, surf: int) -> voi
 		for sgn0: float in [-1.0, 1.0]:
 			race.gore.impact(Vector3(pos.x, z + 0.25, pos.y) - Vector3(cos(a), 0, sin(a)) * 0.85 + Vector3(-sin(a), 0, cos(a)) * 0.55 * sgn0, TIER_COL[drift_tier], 1.6 + 0.4 * drift_tier)
 		if is_player:
+			Pad.rumble("tier", drift_tier)
 			Sfx.play("beep_hi" if drift_tier == 3 else "beep", 0.35)
 	if on_ground and randf() < 0.85:
 		var back := Vector3(cos(a), 0, sin(a)) * 0.85
 		var sideways := Vector3(-sin(a), 0, cos(a)) * 0.55
 		var col: Color = TIER_COL[drift_tier]
+		if is_player:
+			Pad.rumble("drift", drift_tier)
 		for sgn: float in [-1.0, 1.0]:
 			if drift_tier > 0 or randf() < 0.35:
 				# streaks fly up and back off the tyre

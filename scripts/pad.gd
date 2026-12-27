@@ -139,3 +139,58 @@ static func aim() -> int:
 	if y > 0.55 or Input.is_joy_button_pressed(device, JOY_BUTTON_DPAD_DOWN):
 		return -1
 	return 1 if y < -0.55 else 0
+
+# ------------------------------------------------------------------ rumble
+static var rumble_on := true
+static var _r_until := 0        # when the current buzz ends (ms)
+static var _r_level := 0.0
+static var last_rumble := ""    # for tools/pad_test.gd
+
+## Buzz for something that happened to the player's kart. A weak buzz never cuts
+## off a stronger one that is still going.
+static func rumble(what: String, amount := 1.0) -> void:
+	if not on or not rumble_on or device < 0:
+		return
+	var weak := 0.0       # the light, buzzy motor
+	var strong := 0.0     # the heavy, thumping motor
+	var ms := 0
+	match what:
+		"drift":
+			weak = 0.1 + 0.05 * amount; ms = 160
+		"tier":
+			weak = 0.4 + 0.1 * amount; strong = 0.15; ms = 90
+		"mt":
+			weak = 0.4 + 0.1 * amount; strong = 0.2 + 0.12 * amount; ms = int(160 + 60 * amount)
+		"pad", "boost":
+			weak = 0.6; strong = 0.6; ms = 350
+		"land":
+			strong = clampf(0.25 + amount, 0.3, 0.8); ms = 130
+		"bump":
+			weak = 0.3; strong = 0.5; ms = 140
+		"hit":
+			weak = 0.7; strong = 0.9; ms = 350
+		"zap":
+			weak = 1.0; strong = 0.3; ms = 900
+		"ko":
+			weak = 1.0; strong = 1.0; ms = 600
+	var now := Time.get_ticks_msec()
+	var lv := maxf(weak, strong)
+	if ms == 0 or (now < _r_until and lv <= _r_level and not (what == "drift" and _r_level < 0.3 and _r_until - now < 40)):
+		return
+	_r_until = now + ms
+	_r_level = lv
+	last_rumble = what
+	if OS.has_feature("web"):
+		# Godot's web build has no joypad rumble, so ask the browser directly
+		JavaScriptBridge.eval("(function(){try{var g=(navigator.getGamepads()||[])[%d];var a=g&&g.vibrationActuator;if(a&&a.playEffect){var p=a.playEffect('dual-rumble',{startDelay:0,duration:%d,weakMagnitude:%.2f,strongMagnitude:%.2f});if(p&&p.catch)p.catch(function(){});}}catch(e){}})()" % [device, ms, weak, strong], true)
+	else:
+		Input.start_joy_vibration(device, weak, strong, ms / 1000.0)
+
+static func stop_rumble() -> void:
+	_r_until = 0
+	if device < 0:
+		return
+	if OS.has_feature("web"):
+		JavaScriptBridge.eval("(function(){try{var g=(navigator.getGamepads()||[])[%d];var a=g&&g.vibrationActuator;if(a&&a.reset){var p=a.reset();if(p&&p.catch)p.catch(function(){});}}catch(e){}})()" % device, true)
+	else:
+		Input.stop_joy_vibration(device)

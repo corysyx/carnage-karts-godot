@@ -108,6 +108,7 @@ func set_blur(on: bool) -> void:
 ## Something exciting happened to the player's kart.
 ## kind: "mt" (mini-turbo, amount = tier 1..3), "pad", "boost", "land", "hit", "bump"
 func event(kind: String, amount := 1.0) -> void:
+	Pad.rumble(kind, amount)
 	if level == 0:
 		return
 	match kind:
