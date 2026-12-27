@@ -66,6 +66,16 @@ func _style(col: Color, radius := 14, border := Color(1, 1, 1, 0.25)) -> StyleBo
 	sb.content_margin_bottom = 8
 	return sb
 
+## The highlight round whatever the joypad or keyboard has selected.
+func _ring(radius := 999) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.draw_center = false
+	sb.set_corner_radius_all(radius)
+	sb.border_color = YELLOW
+	sb.set_border_width_all(5)
+	sb.set_expand_margin_all(5)
+	return sb
+
 func _button(text: String, col := Color("ff4f8b"), size := 26) -> Button:
 	var b := Button.new()
 	b.text = text
@@ -73,7 +83,7 @@ func _button(text: String, col := Color("ff4f8b"), size := 26) -> Button:
 	b.add_theme_stylebox_override("normal", _style(col, 999, col.darkened(0.35)))
 	b.add_theme_stylebox_override("hover", _style(col.lightened(0.1), 999, col.darkened(0.35)))
 	b.add_theme_stylebox_override("pressed", _style(col.darkened(0.15), 999, col.darkened(0.35)))
-	b.add_theme_stylebox_override("focus", _style(col, 999, Color.WHITE))
+	b.add_theme_stylebox_override("focus", _ring())
 	b.add_theme_color_override("font_color", Color.WHITE)
 	b.add_theme_color_override("font_outline_color", INKC)
 	b.add_theme_constant_override("outline_size", 6)
@@ -97,6 +107,7 @@ func _overlay() -> Control:
 	var sc := ScrollContainer.new()
 	sc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	sc.follow_focus = true
 	bg.add_child(sc)
 	var cc := CenterContainer.new()
 	cc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -228,6 +239,8 @@ var screens := {}
 var cur_screen := ""
 var history: Array[String] = []
 var char_name: Label
+var char_next: Button
+var letter_keys: Array[Button] = []
 var char_blurb: Label
 var char_stats: Control
 var map_cards: Array[PanelContainer] = []
@@ -279,6 +292,92 @@ func show_screen(n: String, remember := true) -> void:
 		var t: LineEdit = name_edit if name_edit.text == "" else code_edit
 		t.grab_focus()
 		pad_target = t
+	if n == "help":
+		_fill_help()
+	if Pad.on:
+		focus_first()
+
+# ------------------------------------------------------------------ joypad menus
+## Any menu, results or pause screen that takes button presses.
+func menu_open() -> bool:
+	if pause_panel.visible or results.visible:
+		return true
+	for k in screens:
+		if screens[k].visible:
+			return true
+	return false
+
+func _open_root() -> Control:
+	if settings_from_pause:
+		return screens["settings"]
+	if pause_panel.visible:
+		return pause_panel
+	if results.visible:
+		return results
+	return screens.get(cur_screen)
+
+## Puts the highlight on the most useful button of the open screen.
+func focus_first() -> void:
+	var root := _open_root()
+	if root == null or not root.visible:
+		return
+	var want: Control = null
+	if root == screens.get("character"):
+		want = char_buttons[race.selected]
+	elif root == screens.get("map"):
+		want = map_start if race.mode == "gp" else map_cards[race.map_idx]
+	elif root == screens.get("lobby") and lobby_start.is_visible_in_tree():
+		want = lobby_start
+	elif root.has_meta("first"):
+		want = root.get_meta("first")
+	if want == null or not want.is_visible_in_tree():
+		want = _first_button(root)
+	if want:
+		want.grab_focus()
+
+func _first_button(n: Node) -> Control:
+	for c in n.get_children():
+		if c is Button and c.is_visible_in_tree() and c.focus_mode == Control.FOCUS_ALL and not c.is_queued_for_deletion():
+			return c
+		var r := _first_button(c)
+		if r:
+			return r
+	return null
+
+func focus_letters() -> void:
+	if letter_keys.size() > 10:
+		letter_keys[10].grab_focus()
+
+func pad_back() -> void:
+	if settings_from_pause:
+		go_back()
+	elif pause_panel.visible:
+		race.toggle_pause()
+	elif not results.visible and cur_screen != "title" and cur_screen != "lobby":
+		go_back()
+
+## The player swapped between joypad, touch and keyboard.
+func on_controls_changed() -> void:
+	for k in letter_keys:
+		k.focus_mode = Control.FOCUS_ALL if Pad.on else Control.FOCUS_NONE
+	if cur_screen == "help":
+		help_page = -1
+		_fill_help()
+
+func release_touch() -> void:
+	fingers.clear()
+	joy_active = false
+	joy_vy = 0.0
+	race.touch_steer = 0.0
+	race.touch_drift = false
+	race.touch_brake = false
+	race.touch_back = false
+
+func pad_note(t: String) -> void:
+	if race.state == "menu":
+		_flash_note(t)
+	else:
+		race.msg(t, Color("9fe3ff"), 2.0)
 
 func go_back() -> void:
 	Sfx.play("get", 0.4)
@@ -329,6 +428,8 @@ func _build_title() -> void:
 		var b := _button(item[0], item[1], 32)
 		b.custom_minimum_size = Vector2(320, 64)
 		b.pressed.connect(item[2])
+		if item[0] == "Play":
+			o.set_meta("first", b)
 		var cc := CenterContainer.new()
 		cc.add_child(b)
 		vb.add_child(cc)
@@ -344,14 +445,49 @@ func _build_help() -> void:
 	screens["help"] = o
 	var vb: VBoxContainer = o.get_meta("vb")
 	vb.add_child(_label("How to Play", 44, YELLOW, 14))
+	var tabs := _hbox(10)
+	for i in 2:
+		var tb := _button(["Touch" if DisplayServer.is_touchscreen_available() else "Keyboard", "Joypad"][i], Color(1, 1, 1, 0.14), 18)
+		tb.pressed.connect(func(): help_page = i; Sfx.play("get", 0.4); _fill_help())
+		help_tabs.append(tb)
+		tabs.add_child(tb)
+	vb.add_child(tabs)
 	var pc := PanelContainer.new()
 	pc.add_theme_stylebox_override("panel", _style(Color(0, 0, 0, 0.4), 16, Color(1, 1, 1, 0.15)))
 	var g := GridContainer.new()
+	help_grid = g
 	g.columns = 2
 	g.add_theme_constant_override("h_separation", 22)
 	g.add_theme_constant_override("v_separation", 5)
+	pc.add_child(g)
+	var pcc := CenterContainer.new()
+	pcc.add_child(pc)
+	vb.add_child(pcc)
+	_back_button(vb)
+
+var help_grid: GridContainer
+var help_tabs: Array[Button] = []
+var help_page := -1          # -1 = whatever is being used
+
+func _fill_help() -> void:
+	var g := help_grid
+	for c in g.get_children():
+		g.remove_child(c)
+		c.queue_free()
+	var pad_page := Pad.on if help_page < 0 else help_page == 1
+	for i in 2:
+		var c := Color("ff4f6e") if (i == 1) == pad_page else Color(1, 1, 1, 0.14)
+		help_tabs[i].add_theme_stylebox_override("normal", _style(c, 999, c.darkened(0.3)))
+		help_tabs[i].add_theme_stylebox_override("hover", _style(c.lightened(0.1), 999, c.darkened(0.3)))
 	var rows: Array
-	if touch_mode:
+	if pad_page:
+		rows = [["Drive", "%s  or  %s" % [Pad.key("gas"), Pad.key("gas2")]], ["Brake / Reverse", "%s  or  %s" % [Pad.key("brake"), Pad.key("brake2")]],
+			["Steer", "Left stick  or  D-pad"], ["Drift", "%s: hold and steer into the bend" % Pad.key("drift")],
+			["Item", "%s  or  %s (hold the stick down to drop it behind)" % [Pad.key("item"), Pad.key("item2")]], ["Swap item", "D-pad up"],
+			["Look back", "%s (items fire backwards)" % Pad.key("look")], ["Start boost", "Press gas just before GO"],
+			["Camera / Pause", "%s / %s" % [Pad.key("cam"), Pad.key("pause")]], ["Back to track", "Click the right stick"],
+			["Not working?", "Press any button on the joypad to wake it up"]]
+	elif touch_mode or DisplayServer.is_touchscreen_available():
 		rows = [["Steer", "Touch and drag anywhere on the left"], ["Drive", "Automatic"], ["Item", "ITEM button (drag up/down first to aim)"],
 			["Drift", "Hold DRIFT and steer into the bend"], ["Boost", "Let go on blue / orange / pink sparks"], ["Look back", "Hold LOOK (items fire backwards)"],
 			["Start boost", "Tap the meter in the green at the countdown"], ["Swap item", "Tap the item slots at the top"], ["Camera", "CAM button"], ["Pause", "II button"]]
@@ -364,11 +500,6 @@ func _build_help() -> void:
 		a.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		g.add_child(a)
 		g.add_child(_label(r[1], 18, Color.WHITE, 5))
-	pc.add_child(g)
-	var pcc := CenterContainer.new()
-	pcc.add_child(pc)
-	vb.add_child(pcc)
-	_back_button(vb)
 
 ## Race settings: chosen before the mode.
 var speed_desc: Label
@@ -400,6 +531,7 @@ func _build_race_setup() -> void:
 	hb.add_child(back)
 	hb.add_child(nxt)
 	vb.add_child(hb)
+	o.set_meta("first", nxt)
 
 const SPEED_DESC := ["Eco: relaxed speed, easy to learn the tracks.", "Normal: 25% faster. The classic.", "Pro Sport: 50% faster. Hold on to your ears."]
 
@@ -441,8 +573,8 @@ func _build_modes() -> void:
 		b.add_theme_color_override("font_color", Color.WHITE)
 		b.add_theme_color_override("font_outline_color", INKC)
 		b.add_theme_constant_override("outline_size", 6)
-		for st in ["normal", "focus"]:
-			b.add_theme_stylebox_override(st, _card_style(m[3], false))
+		b.add_theme_stylebox_override("normal", _card_style(m[3], false))
+		b.add_theme_stylebox_override("focus", _ring(20))
 		b.add_theme_stylebox_override("hover", _card_style(m[3].lightened(0.1), true))
 		b.add_theme_stylebox_override("pressed", _card_style(m[3].darkened(0.1), true))
 		var mm: String = m[0]
@@ -493,7 +625,10 @@ func _build_character() -> void:
 		var b := _button(sp.name, sp.kart, 18)
 		b.custom_minimum_size = Vector2(116, 46)
 		var idx := i
-		b.pressed.connect(func(): _select(idx))
+		b.pressed.connect(func():
+			_select(idx)
+			if Pad.on:
+				char_next.grab_focus())
 		char_buttons.append(b)
 		grid.add_child(b)
 	var gc := CenterContainer.new()
@@ -503,6 +638,7 @@ func _build_character() -> void:
 	var back := _button("Back", Color("6c5ce7"), 22)
 	back.pressed.connect(go_back)
 	var nxt := _button("Next", Color("ff4f8b"), 26)
+	char_next = nxt
 	nxt.custom_minimum_size = Vector2(160, 0)
 	nxt.pressed.connect(func():
 		Sfx.play("pick", 0.5)
@@ -609,7 +745,20 @@ func _build_maps() -> void:
 			if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT and race.mode != "gp":
 				Sfx.play("get", 0.5)
 				race.load_map(idx)
-				_refresh_maps())
+				_refresh_maps()
+			elif ev.is_action_pressed("ui_accept") and race.mode != "gp":
+				pc.accept_event()
+				Sfx.play("get", 0.5)
+				race.load_map(idx)
+				_refresh_maps()
+				map_start.grab_focus())
+		pc.focus_mode = Control.FOCUS_ALL
+		var ring := _ring(20)
+		pc.draw.connect(func():
+			if Pad.on and pc.has_focus():
+				pc.draw_style_box(ring, Rect2(Vector2.ZERO, pc.size)))
+		pc.focus_entered.connect(pc.queue_redraw)
+		pc.focus_exited.connect(pc.queue_redraw)
 		map_cards.append(pc)
 		grid.add_child(pc)
 	vb.add_child(grid)
@@ -714,6 +863,8 @@ func show_pause(on: bool) -> void:
 	if not on and settings_from_pause:
 		settings_from_pause = false
 		screens["settings"].visible = false
+	if on and Pad.on:
+		focus_first()
 
 func _build_results() -> void:
 	results = _overlay()
@@ -758,6 +909,8 @@ func _open_pause_settings() -> void:
 	(screens["settings"] as ColorRect).color = Color(0.1, 0.04, 0.13, 0.88)
 	screens["settings"].visible = true
 	move_child(screens["settings"], get_child_count() - 1)
+	if Pad.on:
+		focus_first()
 
 func _close_pause_settings() -> void:
 	settings_from_pause = false
@@ -765,6 +918,8 @@ func _close_pause_settings() -> void:
 	(screens["settings"] as ColorRect).color = Color(0.12, 0.05, 0.16, 0.55)
 	if race.paused or race.online():
 		pause_panel.visible = true
+		if Pad.on:
+			focus_first()
 
 func _res_row(cells: Array, col: Color, size := 22) -> void:
 	for c in cells:
@@ -774,6 +929,11 @@ func _res_button(text: String, col: Color, cb: Callable) -> void:
 	var b := _button(text, col)
 	b.pressed.connect(cb)
 	res_buttons.add_child(b)
+	if Pad.on and res_buttons.get_children().filter(func(c): return c is Button and not c.is_queued_for_deletion()).size() == 1:
+		# a short wait, so a button still held from the race can't press this
+		get_tree().create_timer(0.7).timeout.connect(func():
+			if results.visible and is_instance_valid(b) and not b.is_queued_for_deletion():
+				b.grab_focus())
 
 func show_results() -> void:
 	for c in res_grid.get_children():
@@ -1215,7 +1375,7 @@ const SM_BOOST := [0.4, 0.8, 1.2, 1.6]
 const SM_COL := [Color("ff8a6e"), Color("ffe36e"), Color("8ef07a"), Color("7fd6ff")]
 
 func start_meter_reset() -> void:
-	sm_on = touch_mode or OS.has_environment("STARTMETER")
+	sm_on = (touch_mode and not Pad.on) or OS.has_environment("STARTMETER")
 	sm_t = randf() * 2.0
 	sm_locked = false
 	sm_tier = -1
@@ -1346,11 +1506,11 @@ func _draw() -> void:
 		T(str(si + 1), bx + 3, yy + bs - 3, 6, HORIZONTAL_ALIGNMENT_LEFT, YELLOW if act else Color.WHITE)
 	var ci = P.cur_item()
 	if ci != null:
-		var hint := "" if touch_mode else " (hold Up/Down to aim)"
+		var hint := "" if touch_mode or Pad.on else " (hold Up/Down to aim)"
 		var sw := ""
 		if P.items[0] != null and P.items[1] != null:
-			sw = " · tap to swap" if touch_mode else " · Q swap"
-		T(race.ITEM_NAME[ci] + ("" if touch_mode else " — SPACE") + hint + sw, CX, 54, 7, HORIZONTAL_ALIGNMENT_CENTER)
+			sw = " · tap to swap" if touch_mode else (" · D-pad up to swap" if Pad.on else " · Q swap")
+		T(race.ITEM_NAME[ci] + ("" if touch_mode else (" — " + Pad.key("item") if Pad.on else " — SPACE")) + hint + sw, CX, 54, 7, HORIZONTAL_ALIGNMENT_CENTER)
 	if P.shield > 0.0:
 		T("shield %ds" % ceili(P.shield), CX, 64 if ci != null else 54, 7, HORIZONTAL_ALIGNMENT_CENTER, Color("9fe3ff"))
 	# minimap
@@ -1385,7 +1545,7 @@ func _draw() -> void:
 		if P.forward().dot(tg) < -0.4 and int(race.t * 3.0) % 2 == 0:
 			T("WRONG WAY!", CX, 130, 16, HORIZONTAL_ALIGNMENT_CENTER, Color("ff7a8a"))
 	if P.off_t > 2.5 and P.ko <= 0.0 and race.state == "race":
-		T("Lost? Hang tight…" if touch_mode else "Lost? Press R", CX, 150, 9, HORIZONTAL_ALIGNMENT_CENTER)
+		T("Lost? Hang tight…" if touch_mode else ("Lost? Click the right stick" if Pad.on else "Lost? Press R"), CX, 150, 9, HORIZONTAL_ALIGNMENT_CENTER)
 	if race.state == "finished":
 		T("FINISH!", CX, 118, 34, HORIZONTAL_ALIGNMENT_CENTER, YELLOW)
 	if Sfx.muted:
@@ -1555,6 +1715,7 @@ func _build_online() -> void:
 			sb.content_margin_bottom = 2
 			kb.add_theme_stylebox_override(st, sb)
 		kb.focus_mode = Control.FOCUS_NONE
+		letter_keys.append(kb)
 		var c: String = ch
 		kb.pressed.connect(func():
 			Sfx.play("get", 0.3)

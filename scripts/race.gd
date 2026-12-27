@@ -31,6 +31,7 @@ var fin_t := 0.0
 var finish_count := 0
 var last_num := 4
 var gas_press_cd := 9.0
+var pad: Pad
 var shake := 0.0
 var hit_flash := 0.0
 var zap_flash := 0.0
@@ -112,6 +113,9 @@ func _ready() -> void:
 	add_child(layer)
 	layer.add_child(hud)
 	hud.setup(self)
+	pad = Pad.new()
+	add_child(pad)
+	pad.setup(self, hud)
 	hud.set_res(float(settings.get_value("video", "res", 1.0)))
 	var web_demo := OS.has_feature("web") and str(JavaScriptBridge.eval("location.hash", true)) == "#demo"
 	for arg in OS.get_cmdline_user_args():
@@ -591,7 +595,7 @@ func _unhandled_input(e: InputEvent) -> void:
 			gas_press_cd = cd
 		if e.physical_keycode == KEY_M:
 			Sfx.muted = not Sfx.muted
-	if state == "race" or state == "finished":
+	if (state == "race" or state == "finished") and not hud.menu_open():
 		if e.is_action_pressed("use_item"):
 			item_pressed = true
 		if e.is_action_pressed("swap_item") and player:
@@ -629,6 +633,8 @@ func aim_dir() -> int:
 	# looking back throws items backwards, like Mario Kart
 	if looking_back():
 		return -1
+	if Pad.on:
+		return Pad.aim()
 	if Input.is_action_pressed("brake") or touch_brake or hud.joy_vy < -0.45:
 		return -1
 	if Input.is_action_pressed("accelerate") or hud.joy_vy > 0.45:
@@ -648,6 +654,13 @@ func player_input() -> Dictionary:
 	var st := Input.get_axis("steer_left", "steer_right")
 	if absf(touch_steer) > absf(st):
 		st = touch_steer
+	if Pad.on:
+		var ps := Pad.steer()
+		if absf(ps) > absf(st):
+			st = ps
+		if online() and hud.pause_panel.visible:
+			# the online race runs on behind the menu: the stick is moving the highlight
+			return {"thr": 0.0, "steer": 0.0, "drift": false}
 	return {"thr": thr, "steer": st, "drift": Input.is_action_pressed("drift") or touch_drift}
 
 # ------------------------------------------------------------------ items
@@ -989,6 +1002,8 @@ func _process(dt: float) -> void:
 			return
 	if state == "countdown":
 		cd -= dt
+		if Pad.on and Input.is_action_just_pressed("accelerate"):
+			gas_press_cd = cd
 		hud.start_meter_tick(dt)
 		var n := ceili(cd)
 		if n != last_num and n > 0:
