@@ -146,6 +146,13 @@ func _new_streak(z: float) -> Vector3:
 	var rad := randf_range(2.2, 6.5)
 	return Vector3(cos(ang) * rad * 1.4, sin(ang) * rad * 0.6 + 0.6, z)
 
+## Loading screen: draw a few wind streaks once so they are ready.
+func warm(n: int) -> void:
+	var mm := streaks.multimesh
+	mm.visible_instance_count = 3 if n >= 3 and n < 9 else 0
+	for i in 3:
+		mm.set_instance_transform(i, Transform3D(race.cam.global_basis, race.cam.global_position + race.cam.global_basis * Vector3(i - 1, 0, -6)))
+
 func update(dt: float) -> void:
 	t += dt
 	var p: Kart = race.player

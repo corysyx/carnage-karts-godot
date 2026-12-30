@@ -542,6 +542,21 @@ func _warm_up(dt: float) -> void:
 				k.swarm_t = 0.0
 		6:
 			gore.explosion(here + Vector3(0, 0.5, 0), 14)
+			gore.splash(here)
+			_counter_fx(here, true)
+			gore.track(Vector2(here.x, here.z), player.z, 0.0, 1.0)
+		7:
+			# what a knockout shows: wreck, bone and ghost
+			for k in racers:
+				k._set_wreck(true)
+				k.bone.visible = true
+				k.ghost.visible = true
+				k.ghost.global_position = Vector3(k.pos.x, k.z + 1.5, k.pos.y)
+		9:
+			for k in racers:
+				k._set_wreck(false)
+				k.bone.visible = false
+				k.ghost.visible = false
 			if gore.get("efk_ok"):                    # (only in the Effekseer test build)
 				gore.call("efk", "ef_lightning03", here, 0.45, 1.0)
 	if load_f >= LOAD_FRAMES and load_t >= (0.5 if warmed else 1.1):
@@ -568,6 +583,8 @@ func _warm_up(dt: float) -> void:
 		zap_flash = 0.0
 		warmed = true
 		state = "countdown"
+		if log_slow:
+			print("READY")
 
 ## Final finishing order with estimated times for racers still on track.
 func final_rows() -> Array:
@@ -1051,6 +1068,8 @@ func _process(dt: float) -> void:
 			for k in racers:
 				k.sync_visual(dt)
 			_follow_cam(dt)
+			_update_boxes_visual()
+			fx.warm(load_f)
 			hud.queue_redraw()
 			return
 	if state == "countdown":
@@ -1720,6 +1739,16 @@ func _update_boxes_visual() -> void:
 	var fw := -cam.global_basis.z
 	var a := mm_box.multimesh
 	var q := mm_mark.multimesh
+	if state == "loading" and load_f >= 4 and player:
+		# show one right in front of the camera behind the loading screen
+		var f := player.forward()
+		var w := Transform3D(Basis(), Vector3(player.pos.x + f.x * 6.0, player.z + 1.5, player.pos.y + f.y * 6.0))
+		a.set_instance_transform(0, w)
+		a.set_instance_color(0, Color.WHITE)
+		q.set_instance_transform(0, w)
+		a.visible_instance_count = 1
+		q.visible_instance_count = 1
+		return
 	for b in boxes:
 		if not b.active:
 			continue

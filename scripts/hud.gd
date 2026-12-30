@@ -1394,7 +1394,40 @@ const LOAD_TIPS := ["Hold DRIFT into a bend, let go on blue, orange or pink spar
 var load_tip := 0
 
 ## Covers the screen while the race warms up behind it.
+## Under the loading screen's background: draw the big lettering, item pictures and every
+## kind of shape once, a few per frame. Large letters take a while to make at 4K, and this
+## way that happens now instead of in the middle of a race.
+func _draw_ahead(n: int) -> void:
+	var cx := W * 0.5
+	var line := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 !?.,:'%()/-—·+"
+	match n:
+		1: for s in ["1st", "2nd", "3rd"]: T(s, cx, 100, 36)
+		2: for s in ["4th", "5th", "6th"]: T(s, cx, 100, 36)
+		3: T("SPLAT!", cx, 100, 30)
+		4: T("FINISH!", cx, 100, 34)
+		5: T("321GO!", cx, 100, 44)
+		6: T(line, 0, 100, 9.5)
+		7:
+			T("WRONG WAY!", cx, 100, 16)
+			T("0123456789", cx, 100, 18)
+			T(line, 0, 100, 7)
+		8:
+			T("0123456789:.", cx, 100, 12)
+			T("LAP 0123456789/", cx, 100, 15)
+			T(line, 0, 100, 7.5)
+			T("CARROT INCOMING!", cx, 100, 8.5)
+	if n >= 2:
+		draw_line(Vector2(9, 9), Vector2(60, 40), Color.WHITE, 3.0)
+		draw_arc(Vector2(50, 50), 20, 0, 5, 24, Color.WHITE, 4.0)
+		draw_rect(Rect2(9, 9, 50, 50), Color.RED, false, 6.0)
+		draw_rect(Rect2(9, 9, 50, 50), Color.RED)
+		RR(20, 20, 30, 30, Color(1, 1, 1, 0.3), Color.WHITE, 2.0)
+		icon(race.ITEMS[n % race.ITEMS.size()], 60, 60, 30)
+		_draw_minimap(Vector2(20, 80), 64.0)
+		_bee_icon(Vector2(90, 90), 2.0)
+
 func _draw_loading() -> void:
+	_draw_ahead(race.load_f)
 	var th: Dictionary = Tracks.THEMES[race.map_idx]
 	draw_rect(Rect2(0, 0, W * u, 225.0 * u), Color("1a1023"))
 	# soft stripes in the track's sky colour
