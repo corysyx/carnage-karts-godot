@@ -45,6 +45,7 @@ var selected := 0
 var gore_level := 1
 var msgs: Array[Dictionary] = []
 var item_pressed := false
+var log_slow := false          # ?fps=1 also notes hitches in the browser console
 var back_pressed := false     # the one-press "send it backwards" button
 var aim := 0
 var touch_steer := 0.0
@@ -212,6 +213,7 @@ func _perf_flags() -> void:
 		WorldGen.CHUNK = 100000.0
 		WorldGen.INK_FAR = 100000.0
 	if "fps=1" in q:
+		log_slow = true
 		var layer := CanvasLayer.new()
 		layer.layer = 50
 		add_child(layer)
@@ -473,7 +475,7 @@ func start_race() -> void:
 		Sfx.play("get")
 	_spawn_racers(false)
 	state = "countdown"
-	if not autotest:
+	if not autotest or (OS.has_feature("web") and not online()):
 		# a short loading screen first: everything gets drawn once behind it, so the
 		# browser compiles its shaders now instead of stuttering mid-race
 		state = "loading"
@@ -1018,6 +1020,8 @@ func _ai_items(k: Kart, dt: float) -> void:
 
 # ------------------------------------------------------------------ main loop
 func _process(dt: float) -> void:
+	if log_slow and dt > 0.08 and state != "menu":
+		print("SLOW %.0f ms at %.1f s | items %s | parts %d decals %d fx %d halos %d | kos %s | %s" % [dt * 1000.0, race_time, projectiles.map(func(p): return p.type), gore.count, gore.dec_n, gore.fx.size(), gore.halos.size(), racers.map(func(k): return "%s%.1f" % [k.sp.name.left(2), k.ko]), state])
 	var raw_dt := minf(dt, 0.25)
 	dt = minf(dt, 0.05)
 	if paused:
