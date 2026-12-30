@@ -345,6 +345,7 @@ func pad_back() -> void:
 func on_controls_changed() -> void:
 	for k in letter_keys:
 		k.focus_mode = Control.FOCUS_ALL if Pad.on else Control.FOCUS_NONE
+	_fill_tip()
 	if cur_screen == "help":
 		help_page = -1
 		_fill_help()
@@ -397,6 +398,11 @@ func _build_title() -> void:
 	title.add_theme_constant_override("shadow_offset_y", 6)
 	vb.add_child(title)
 	vb.add_child(_label("Six cute critters. Very messy finishes.", 20, Color.WHITE, 6))
+	tip_label = _label("", 17, Color("ffd2a0"), 6)
+	tip_label.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+	tip_label.position += Vector2(14, -12)
+	o.add_child(tip_label)
+	_fill_tip()
 	var fsb := _button("Fullscreen", Color("38b6a3"), 16)
 	fsb.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
 	fsb.position += Vector2(-150, 12)
@@ -454,6 +460,13 @@ var help_grid: GridContainer
 var help_tabs: Array[Button] = []
 var help_page := -1          # -1 = whatever is being used
 
+var tip_label: Label
+## The title screen's one-line reminder of the counter button, for whatever is being used.
+func _fill_tip() -> void:
+	var k := "the BACK button" if touch_mode else ("%s or D-pad down" % Pad.key("back") if Pad.on else "E")
+	tip_label.text = "Rocket behind you? Press %s to send an item backwards and blow it up." % k
+	tip_label.position.y = tip_label.get_parent_control().size.y - 34 if tip_label.get_parent_control() else tip_label.position.y
+
 func _fill_help() -> void:
 	var g := help_grid
 	for c in g.get_children():
@@ -468,17 +481,17 @@ func _fill_help() -> void:
 	if pad_page:
 		rows = [["Drive", "%s  or  %s" % [Pad.key("gas"), Pad.key("gas2")]], ["Brake / Reverse", "%s  or  %s" % [Pad.key("brake"), Pad.key("brake2")]],
 			["Steer", "Left stick  or  D-pad"], ["Drift", "%s: hold and steer into the bend" % Pad.key("drift")],
-			["Item", "%s  or  %s (hold the stick down to drop it behind)" % [Pad.key("item"), Pad.key("item2")]], ["Swap item", "D-pad up"],
+			["Item", Pad.key("item")], ["Send it backwards", "%s  or  D-pad down (blows up a rocket behind you)" % Pad.key("back")], ["Swap item", "D-pad up"],
 			["Look back", "%s (items fire backwards)" % Pad.key("look")], ["Start boost", "Press gas just before GO"],
 			["Camera / Pause", "%s / %s" % [Pad.key("cam"), Pad.key("pause")]], ["Back to track", "Click the right stick"],
 			["Not working?", "Press any button on the joypad to wake it up"]]
 	elif touch_mode or DisplayServer.is_touchscreen_available():
-		rows = [["Steer", "Touch and drag anywhere on the left"], ["Drive", "Automatic"], ["Item", "ITEM button (drag up/down first to aim)"],
+		rows = [["Steer", "Touch and drag anywhere on the left"], ["Drive", "Automatic"], ["Item", "ITEM button"], ["Send it backwards", "BACK button (blows up a rocket behind you)"],
 			["Drift", "Hold DRIFT and steer into the bend"], ["Boost", "Let go on blue / orange / pink sparks"], ["Look back", "Hold LOOK (items fire backwards)"],
 			["Start boost", "Tap the meter in the green at the countdown"], ["Swap item", "Tap the item slots at the top"], ["Camera", "CAM button"], ["Pause", "II button"]]
 	else:
 		rows = [["Drive / Brake", "W S  or  Up Down"], ["Steer", "A D  or  Left Right"], ["Drift", "Shift: hold and steer into the bend"],
-			["Boost", "Let go on blue / orange / pink sparks"], ["Item", "Space (hold Up/Down to aim)"], ["Swap item", "Q"],
+			["Boost", "Let go on blue / orange / pink sparks"], ["Item", "Space (hold Up/Down to aim)"], ["Send it backwards", "E (blows up a rocket behind you)"], ["Swap item", "Q"],
 			["Look back", "B (items fire backwards)"], ["Camera", "V"], ["Start boost", "Hold gas just before GO"], ["Back to track", "R"], ["Pause / Mute", "P / M"]]
 	for r in rows:
 		var a := _label(r[0], 18, Color("ffd2a0"), 5)
@@ -1028,6 +1041,7 @@ func _btn_pos(name: String) -> Vector3:
 		"pause": return Vector3(W / 2.0 + 60, 18, 11)
 		"cam": return Vector3(W / 2.0 + 86, 18, 11)
 		"back": return Vector3(W - 30, 146, 15)
+		"fire": return Vector3(W - 72, 160, 16)
 	return Vector3.ZERO
 
 func _hit(name: String, p: Vector2) -> bool:
@@ -1049,6 +1063,9 @@ func _input(e: InputEvent) -> void:
 			if _hit("item", p):
 				role = "item"
 				race.item_pressed = true
+			elif _hit("fire", p):
+				role = "fire"
+				race.back_pressed = true
 			elif _hit("drift", p):
 				role = "drift"
 				race.touch_drift = true
@@ -1281,23 +1298,59 @@ func _draw_lock_on() -> void:
 			draw_circle(sp * u, 1.4 * u, col)
 			if snap >= 1.0:
 				T("LOCKED", sp.x, sp.y - r - 4.0, 6, HORIZONTAL_ALIGNMENT_CENTER, Color("ff5a6a"))
-	# warning: a carrot in flight is chasing you
-	var incoming := false
-	for p in race.projectiles:
-		if p.type == "rocket" and p.target == P and p.owner != P and p.life > 0.0:
-			incoming = true
-			break
-	if incoming and P.ko <= 0.0:
-		warn_beep -= dt
-		if warn_beep <= 0.0:
-			warn_beep = 0.35
-			Sfx.play("lock", 0.9)
-		if int(race.t * 6.0) % 2 == 0:
-			C(W * 0.5 - 58, 59, 10, Color("ff3355"))
-			T("!", W * 0.5 - 58, 65.5, 15, HORIZONTAL_ALIGNMENT_CENTER, Color.WHITE)
-		T("CARROT INCOMING!", W * 0.5 - 44, 63, 9, HORIZONTAL_ALIGNMENT_LEFT, Color("ff7a8a"))
-	else:
+	_draw_rocket_warning(P, dt)
+
+var warned := false          # a rocket is after the player right now
+## A Carrot Rocket is after you. While it is still coming: a small note and slow beeps.
+## Once it hangs behind you: a big flashing carrot with a ring that runs out as it gets
+## ready to strike, quicker and quicker beeps, and rumble to match.
+func _draw_rocket_warning(P: Kart, dt: float) -> void:
+	var p: Dictionary = race.rocket_on(P)
+	warned = not p.is_empty() and P.ko <= 0.0
+	if not warned:
 		warn_beep = 0.0
+		return
+	var mode: String = p.get("mode", "chase")
+	var g := 0.0             # 0 when it arrives behind you, 1 when it strikes
+	if mode == "hover":
+		g = clampf(p.hover_t / race.ROCKET_HOVER, 0.0, 1.0)
+	elif mode == "strike":
+		g = 1.0
+	warn_beep -= dt
+	if warn_beep <= 0.0:
+		warn_beep = 0.5 if mode == "chase" else lerpf(0.28, 0.08, g)
+		Sfx.play("lock", 0.6 if mode == "chase" else 0.85 + 0.15 * g)
+		if mode != "chase":
+			Pad.rumble("lock", g)
+	var cx := W * 0.5
+	var flash := int(race.t * (5.0 if mode == "chase" else 7.0 + g * 9.0)) % 2 == 0
+	if mode == "chase":
+		if flash:
+			C(cx - 48, 71, 6, Color("ff3355"))
+			T("!", cx - 48, 75, 10, HORIZONTAL_ALIGNMENT_CENTER, Color.WHITE)
+		T("CARROT INCOMING!", cx - 39, 74, 8.5, HORIZONTAL_ALIGNMENT_LEFT, Color("ff7a8a"))
+		return
+	var cy := 82.0
+	var col := Color("ffb060").lerp(Color("ff2e4d"), g)
+	C(cx, cy, 15.5, INKC)
+	C(cx, cy, 14.0, col if flash else col.darkened(0.45))
+	draw_arc(Vector2(cx, cy) * u, 18.0 * u, 0, TAU, 40, INKC, 5.0 * u)
+	draw_arc(Vector2(cx, cy) * u, 18.0 * u, -PI * 0.5, -PI * 0.5 + TAU * (1.0 - g), 40, Color.WHITE, 3.0 * u)
+	icon("rocket", cx, cy, 24)
+	# what to press, if you hold something that helps
+	var s: int = race._back_slot(P)
+	var it = P.items[s] if s >= 0 else null
+	var key := "BACK" if touch_mode else (Pad.key("back") if Pad.on else "E")
+	var tip := "ROCKET BEHIND YOU!"
+	if P.shield > 0.0:
+		tip = "BUBBLE READY!"
+	elif it != null and it in race.COUNTERS:
+		tip = "%s: FIRE BACK!" % key
+	elif it == "shield":
+		tip = "%s: BUBBLE!" % key
+	elif "boost" in P.items:
+		tip = "SUGAR RUSH NOW!" if g * race.ROCKET_HOVER < race.ROCKET_ESCAPE else "ROCKET BEHIND YOU!"
+	T(tip, cx, cy + 30, 9.5, HORIZONTAL_ALIGNMENT_CENTER, Color.WHITE if flash else Color("ffe36e"))
 
 # ------------------------------------------------------------------ bee swarm
 ## A tiny cartoon bee (s = scale in HUD units).
@@ -1507,7 +1560,7 @@ func _draw() -> void:
 		T(str(si + 1), bx + 3, yy + bs - 3, 6, HORIZONTAL_ALIGNMENT_LEFT, YELLOW if act else Color.WHITE)
 	var ci = P.cur_item()
 	if ci != null:
-		var hint := "" if touch_mode or Pad.on else " (hold Up/Down to aim)"
+		var hint := "" if touch_mode or Pad.on else " · E back"
 		var sw := ""
 		if P.items[0] != null and P.items[1] != null:
 			sw = " · tap to swap" if touch_mode else (" · D-pad up to swap" if Pad.on else " · Q swap")
@@ -1538,6 +1591,8 @@ func _draw() -> void:
 		T("SPLAT!", CX, 110, 30, HORIZONTAL_ALIGNMENT_CENTER, Color("ff5a6e"))
 	# while the big GO! is up, messages sit below it, then glide back up as it fades
 	var my := 78.0 + 62.0 * clampf(race.go_t * 2.5, 0.0, 1.0)
+	if warned:
+		my = maxf(my, 126.0)       # below the rocket warning
 	for i in race.msgs.size():
 		var m: Dictionary = race.msgs[i]
 		T(m.text, CX, my + i * 13, 9.5, HORIZONTAL_ALIGNMENT_CENTER, Color(m.col, clampf(m.t * 2.0, 0.0, 1.0)))
@@ -1593,13 +1648,13 @@ func _draw_minimap(o: Vector2, s: float) -> void:
 func _draw_touch() -> void:
 	if race.state != "race" and race.state != "countdown" and race.state != "finished":
 		return
-	for nm in ["brake", "drift", "item", "back"]:
+	for nm in ["brake", "drift", "item", "back", "fire"]:
 		var b := _btn_pos(nm)
 		var held: bool = (nm == "brake" and race.touch_brake) or (nm == "drift" and race.touch_drift) or (nm == "back" and race.touch_back)
-		var base := Color(1, 0.31, 0.55, 0.5) if nm == "item" else Color(0.16, 0.09, 0.19, 0.35)
+		var base := Color(1, 0.31, 0.55, 0.5) if nm == "item" else Color(1.0, 0.55, 0.15, 0.5) if nm == "fire" else Color(0.16, 0.09, 0.19, 0.35)
 		C(b.x, b.y, b.z, Color(1, 1, 1, 0.5) if held else base)
 		draw_arc(Vector2(b.x, b.y) * u, b.z * u, 0, TAU, 32, Color(1, 1, 1, 0.6), 2.0 * u)
-		T("LOOK" if nm == "back" else nm.to_upper(), b.x, b.y + 3.5, 9 if nm != "item" else 12, HORIZONTAL_ALIGNMENT_CENTER)
+		T({"back": "LOOK", "fire": "BACK"}.get(nm, nm.to_upper()), b.x, b.y + 3.5, 9 if nm != "item" else 12, HORIZONTAL_ALIGNMENT_CENTER)
 	var pb := _btn_pos("pause")
 	C(pb.x, pb.y, pb.z, Color(0.16, 0.09, 0.19, 0.4))
 	draw_arc(Vector2(pb.x, pb.y) * u, pb.z * u, 0, TAU, 24, Color(1, 1, 1, 0.6), 1.5 * u)
@@ -1617,7 +1672,7 @@ var hud_skip := false
 ## Called every frame by the race. When running fast, the display only needs redrawing
 ## every other frame, unless something on it is moving quickly.
 func refresh(dt: float) -> void:
-	hud_skip = not hud_skip and dt < 0.021 and race.state == "race" and race.go_t <= 0.0 and lock_target == null and not joy_active \
+	hud_skip = not hud_skip and dt < 0.021 and race.state == "race" and race.go_t <= 0.0 and lock_target == null and not warned and not joy_active \
 		and screen_blood.is_empty() and race.hit_flash <= 0.0 and race.zap_flash <= 0.0 and race.player.swarm <= 0.0
 	if not hud_skip:
 		draw_dt = dt * (2.0 if skipped else 1.0)

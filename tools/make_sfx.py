@@ -53,3 +53,8 @@ n = int(SR * .55); tt = np.linspace(0, 1, n)
 wh = lowpass(noise(.55), 1800) * np.sin(np.pi * tt) ** 1.5
 wh += .25 * sweep(180, 520, .55, 'saw') * np.sin(np.pi * tt) ** 2
 save('whoosh', wh, .75)
+
+# counter: a bright double "ka-ching" as a rocket is knocked out of the air
+n1 = int(SR * .09); n2 = int(SR * .5)
+c = cat(sweep(1175, 1175, .09, 'tri') * env(n1, curve=1.5), (sweep(1760, 1760, .5, 'tri') + .5 * sweep(2637, 2637, .5) + .25 * sweep(3520, 3560, .5)) * env(n2, curve=4))
+save('counter', c, .6)

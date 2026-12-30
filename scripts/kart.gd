@@ -67,6 +67,40 @@ var pitch_v := 0.0           # nose pitch while airborne
 var items: Array = [null, null]
 var sel := 0
 var pending := ""
+var sugar := 0.0             # time left of a Sugar Rush (the boost that can outrun a rocket)
+
+# the path this kart has driven lately, so a hovering rocket can follow it exactly
+var path: PackedVector3Array = []
+const PATH_STEP := 0.5
+const PATH_MAX := 140
+
+func lay_trail() -> void:
+	var here := Vector3(pos.x, z, pos.y)
+	if path.is_empty():
+		path.append(here)
+		return
+	var d := here.distance_to(path[path.size() - 1])
+	if d > 7.0:
+		path.clear()             # respawned somewhere else
+		path.append(here)
+	elif d >= PATH_STEP:
+		path.append(here)
+		if path.size() > PATH_MAX:
+			path.remove_at(0)
+
+## The spot `dist` metres back along the path.
+func behind(dist: float) -> Vector3:
+	var at := Vector3(pos.x, z, pos.y)
+	var left := dist
+	for i in range(path.size() - 1, -1, -1):
+		var d := at.distance_to(path[i])
+		if d >= left and d > 0.0001:
+			return at.lerp(path[i], left / d)
+		left -= d
+		at = path[i]
+	var f := forward()           # not driven that far yet: straight back
+	return at - Vector3(f.x, 0, f.y) * left
+
 var roulette := 0.0
 var item_held := 0.0
 var lap_start := 0.0
@@ -194,6 +228,7 @@ func step(dt: float, inp: Dictionary) -> void:
 	if invuln > 0.0: invuln -= dt
 	if shield > 0.0: shield -= dt
 	if boost > 0.0: boost -= dt
+	if sugar > 0.0: sugar -= dt
 	if roulette > 0.0:
 		roulette -= dt
 		if roulette <= 0.0:
@@ -802,6 +837,7 @@ var skid_prev: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 var skid_on := false
 
 func knock_out() -> void:
+	sugar = 0.0
 	ko = 1.9
 	drown = false
 	ko_pos = Vector3(pos.x, z, pos.y)

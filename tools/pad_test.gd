@@ -47,7 +47,46 @@ func _init() -> void:
 	btn(JOY_BUTTON_RIGHT_SHOULDER, true); await wait(3)
 	check("RB drifts", r.player_input().drift)
 	btn(JOY_BUTTON_RIGHT_SHOULDER, false)
-	for b in [JOY_BUTTON_LEFT_SHOULDER, JOY_BUTTON_X]:
+	# one press backwards: joypad X, d-pad down, and E on the keyboard
+	for b in [JOY_BUTTON_X, JOY_BUTTON_DPAD_DOWN, -1]:
+		for p in r.projectiles: p.node.queue_free()
+		r.projectiles.clear()
+		r.player.ko = 0.0; r.player.stun = 0.0
+		r.player.items = ["boost", "saw"]; r.player.sel = 0
+		if b >= 0:
+			await tap(b)
+		else:
+			for dn in [true, false]:
+				var e := InputEventKey.new()
+				e.physical_keycode = KEY_E; e.pressed = dn
+				Input.parse_input_event(e)
+				await wait(4)
+		var sw: Array = r.projectiles.filter(func(p): return p.type == "saw" and p.owner == r.player)
+		check("%s sends the saw backwards in one press" % ("E" if b < 0 else "joypad %d" % b), sw.size() == 1 and Vector2(cos(sw[0].a), sin(sw[0].a)).dot(r.player.forward()) < -0.5 and r.player.items[0] == "boost")
+	await tap(JOY_BUTTON_DPAD_UP)
+	# a rocket behind the player: rumble builds, and the counter wins its own rumble
+	for p in r.projectiles: p.node.queue_free()
+	r.projectiles.clear()
+	r.player.items = ["slime", "mine"]; r.player.sel = 0; r.player.ko = 0.0; r.player.invuln = 0.0; r.player.shield = 0.0
+	for k in r.racers:                 # nobody else in the way
+		if not k.is_player: k.place_on_grid((r.player.seg + 300 + k.idx * 8) % r.world.N, 0.0)
+	var sh: Kart = r.racers[0]
+	var bk: Vector3 = r.player.behind(8.0)
+	sh.pos = Vector2(bk.x, bk.z); sh.a = r.player.a; sh.speed = r.player.speed; sh.z = bk.y; sh.seg = (r.player.seg - 16 + r.world.N) % r.world.N
+	r._fire(sh, "rocket", 1, r.player, 7001)
+	var rk: Dictionary = r.projectiles[-1]
+	Pad.stop_rumble(); Pad.last_rumble = ""
+	while rk.get("hover_t", 0.0) < 0.6 and r.projectiles.has(rk): await process_frame
+	check("rocket hovers behind the player", rk.get("mode", "") == "hover")
+	Pad.rumble("lock", 0.5)
+	check("lock-on rumbles", Pad.last_rumble == "lock")
+	btn(JOY_BUTTON_X, true); await wait(4); btn(JOY_BUTTON_X, false)
+	var tw: float = r.race_time + 0.3
+	while r.race_time < tw: await process_frame
+	check("X picks the mine over the slime and blows up the rocket", not r.projectiles.has(rk) and r.player.ko <= 0.0 and r.player.items == ["slime", null])
+	check("counter rumbles", Pad.last_rumble == "counter")
+	Pad.stop_rumble()
+	for b in [JOY_BUTTON_LEFT_SHOULDER]:
 		r.player.ko = 0.0
 		r.player.items = ["boost", null]; r.player.sel = 0
 		await tap(b)

@@ -45,6 +45,7 @@ var selected := 0
 var gore_level := 1
 var msgs: Array[Dictionary] = []
 var item_pressed := false
+var back_pressed := false     # the one-press "send it backwards" button
 var aim := 0
 var touch_steer := 0.0
 var touch_brake := false
@@ -482,6 +483,7 @@ func start_race() -> void:
 	cd = 3.99
 	last_num = 4
 	item_pressed = false
+	back_pressed = false
 	step_acc = 0.0
 	blend_a = 1.0
 	gas_press_cd = 9.0
@@ -622,6 +624,8 @@ func _unhandled_input(e: InputEvent) -> void:
 		if e.physical_keycode == KEY_M:
 			Sfx.muted = not Sfx.muted
 	if (state == "race" or state == "finished") and not hud.menu_open():
+		if e.is_action_pressed("fire_back"):
+			back_pressed = true
 		if e.is_action_pressed("use_item"):
 			item_pressed = true
 		if e.is_action_pressed("swap_item") and player:
@@ -777,6 +781,14 @@ func _fire(k: Kart, it: String, aim_d: int, forced_target: Kart, pid: int) -> vo
 			if k.is_player: Sfx.play("bump")
 		"boost":
 			k.boost = 2.2
+			k.sugar = 2.2
+			if k.swarm > 0.0 or k.swarm_vis > 0.0:
+				# too fast for bees
+				k.swarm = 0.0
+				k.swarm_vis = 0.0
+				gore.pop(Vector3(k.pos.x, k.z + 1.0, k.pos.y), Color("ffd23f"), 2.6)
+				if k.is_player:
+					msg("Shook off the bees!", Color("ffd23f"))
 			k.boost_col = Color("ff9a3c")
 			gore.pop(Vector3(k.pos.x - f.x, k.z + 0.6, k.pos.y - f.y), Color("ff6fa8"), 3.4)
 			if k.is_player:
@@ -840,6 +852,9 @@ func net_hit(args: Array) -> void:
 	else:
 		p.life = 0.0
 		p.hit = true
+	# the kart's own device says whether a bubble stopped it
+	if args.size() > 5:
+		k.shield = maxf(k.shield, 0.1) if bool(args[5]) else 0.0
 	hit_kart(k, p, true)
 
 func net_box(i: int) -> void:
@@ -851,18 +866,24 @@ func net_box(i: int) -> void:
 		gore.pop(b.pos, Color("ffe36e"))
 
 func net_kill(a: int, b: int) -> void:
-	for pid in [a, b]:
-		var p := _proj_by_pid(pid)
+	var p := _proj_by_pid(a)
+	var q := _proj_by_pid(b)
+	if b == -2:
 		if not p.is_empty():
-			if pid == b:
-				gore.explosion(Vector3(p.pos.x, p.y + 0.3, p.pos.y), 14)
-			p.life = 0.0
-			p.hit = true
+			_rocket_fizzle(p, "Outran it!")
+	elif not p.is_empty() and not q.is_empty():
+		_pair_destroyed(p, q)
+	else:
+		for d in [p, q]:
+			if not d.is_empty():
+				gore.explosion(Vector3(d.pos.x, d.y + 0.3, d.pos.y), 14)
+				d.life = 0.0
+				d.hit = true
 
 func _spawn_proj(type: String, p: Vector2, y: float, ang: float, spd: float, owner: Kart, life: float, extra: Dictionary) -> void:
 	var node := ItemModels.build(type)
 	add_child(node)
-	var d := {"type": type, "pos": p, "y": y, "a": ang, "speed": spd, "owner": owner, "life": life, "t": 0.0, "node": node, "seg": owner.seg, "bounces": 0, "hit": false, "fly": 0.0, "target": null, "dir": 1}
+	var d := {"type": type, "pos": p, "prev": p, "y": y, "a": ang, "speed": spd, "owner": owner, "life": life, "t": 0.0, "node": node, "seg": owner.seg, "bounces": 0, "hit": false, "fly": 0.0, "target": null, "dir": 1}
 	d.merge(extra, true)
 	projectiles.append(d)
 
@@ -871,7 +892,7 @@ func hit_kart(k: Kart, p: Dictionary, forced := false) -> bool:
 		return false
 	if online() and not forced:
 		var by: Kart = p.get("owner")
-		net.send_hit([k.idx, int(p.get("pid", -1)), p.type, by.idx if by else -1, float(p.a)])
+		net.send_hit([k.idx, int(p.get("pid", -1)), p.type, by.idx if by else -1, float(p.a), k.shield > 0.0])
 	if k.shield > 0.0:
 		k.shield = 0.0
 		gore.sparkle(Vector3(k.pos.x, k.z + 1.0, k.pos.y), 24, [Color("b4ebff"), Color.WHITE])
@@ -1068,6 +1089,7 @@ func _process(dt: float) -> void:
 			_remember()
 			_race_step(STEP)
 			item_pressed = false
+			back_pressed = false
 			if state != "race" and state != "finished":
 				break
 	_show_between(blend_a)
@@ -1186,7 +1208,11 @@ func _race_step(dt: float) -> void:
 			_ai_items(k, dt)
 	if item_pressed and not player.finished:
 		use_item(player, aim_dir())
+	if back_pressed and not player.finished:
+		fire_back(player)
 	_collide_racers()
+	for k in racers:
+		k.lay_trail()
 	_update_projectiles(dt)
 	_update_boxes(dt)
 	order = racers.duplicate()
@@ -1277,8 +1303,242 @@ func _collide_racers() -> void:
 					Sfx.play("bump", 0.6)
 					shake = maxf(shake, 0.12)
 
+# ------------------------------------------------------------------ Carrot Rocket
+## A rocket chases, then hovers behind its target for a moment (the time to counter
+## it), then strikes. Change ROCKET_HOVER to give players more or less time.
+const ROCKET_HOVER := 1.5          # seconds it hangs behind you before it strikes
+const ROCKET_GAP := 5.0            # metres behind while hovering
+const ROCKET_CATCH := 10.0         # this close counts as having caught up
+const ROCKET_ESCAPE := 0.9         # use a Sugar Rush within this long of it arriving to get away
+const ROCKET_HOVER_MAX := 1.05      # fastest hover against a Sugar Rush (x top speed)
+const ROCKET_STRIKE := 1.45         # strike speed against a Sugar Rush (x top speed)
+const ROCKET_FUEL := 1.4           # seconds of strike before it runs out of fuel
+## Chance that a computer racer reacts to a rocket, by difficulty, and how long it takes.
+const AI_COUNTER := [0.25, 0.45, 0.65]
+const AI_REACT := Vector2(0.5, 1.1)
+## Items that destroy a rocket when sent backwards, best first.
+const COUNTERS := ["mine", "fakebox", "saw", "rocket"]
+
+## True on the one device that decides what happens to this rocket: the target's own
+## (the host for computer racers). Everyone else just draws it and waits to be told.
+func _rocket_mine(p: Dictionary) -> bool:
+	var tg: Kart = p.target
+	if tg == null:
+		return not online() or net.is_host
+	return not tg.puppet
+
+func _rocket_can_catch(p: Dictionary) -> bool:
+	var tg: Kart = p.target
+	if tg == null or tg.ko > 0.0 or tg.finished or p.t < 0.12:
+		return false
+	return tg.pos.distance_to(p.pos) < ROCKET_CATCH
+
+func _rocket_start_hover(p: Dictionary) -> void:
+	var tg: Kart = p.target
+	p.mode = "hover"
+	p.hover_t = 0.0
+	p.life = 60.0
+	p.gap = maxf(ROCKET_GAP, tg.pos.distance_to(p.pos)) if (p.pos - tg.pos).dot(tg.forward()) < 0.0 else ROCKET_GAP
+	p.outrun = false
+	# more than one can hover behind the same kart: they spread out side by side
+	var others := projectiles.filter(func(o): return o != p and o.type == "rocket" and o.target == tg and o.get("mode", "chase") != "chase").size()
+	p.side = [0.0, 1.1, -1.1, 2.0, -2.0, 0.6][mini(others, 5)]
+	var at := tg.behind(p.gap)
+	p.off = Vector3(p.pos.x, p.y, p.pos.y) - at      # fades out, so it swings in smoothly
+	p.ai_at = -1.0
+	if not tg.puppet and (not tg.is_player or autotest) and randf() < AI_COUNTER[net_diff if online() else difficulty]:
+		p.ai_at = randf_range(AI_REACT.x, AI_REACT.y)
+	if tg.is_player:
+		Sfx.play("lock")
+
+func _rocket_guided(p: Dictionary, dt: float) -> void:
+	var tg: Kart = p.target
+	if tg == null or tg.ko > 0.0 or tg.finished:
+		_rocket_fizzle(p, "")
+		return
+	var top: float = Kart.SPD * speed_mul()
+	p.hover_t += dt
+	if tg.sugar > 0.0 and p.mode == "hover" and p.hover_t <= ROCKET_ESCAPE:
+		p.outrun = true                 # a Sugar Rush can leave it behind
+	var v := absf(tg.speed)
+	var rv: float
+	if p.mode == "hover":
+		rv = clampf(v + (p.gap - ROCKET_GAP) * 5.0, 0.0, 200.0)
+		if p.outrun:
+			rv = minf(rv, top * ROCKET_HOVER_MAX)
+		if p.ai_at >= 0.0 and p.hover_t >= p.ai_at:
+			p.ai_at = -1.0
+			_ai_counter(tg)
+		if p.hover_t >= ROCKET_HOVER:
+			p.mode = "strike"
+			p.strike_t = 0.0
+			if tg.is_player or vol_at(tg.pos) > 0.3:
+				Sfx.play("whoosh")
+	else:
+		p.strike_t += dt
+		rv = top * ROCKET_STRIKE if p.outrun else maxf(top * ROCKET_STRIKE, v + 16.0)
+		if p.strike_t > ROCKET_FUEL and _rocket_mine(p):
+			_rocket_fizzle(p, "Outran it!")
+			if online():
+				net.send_kill(int(p.get("pid", -1)), -2)
+			return
+		if p.strike_t > ROCKET_FUEL + 2.5:       # no word from the target's device
+			_rocket_fizzle(p, "")
+			return
+	p.gap = maxf(p.gap + (v - rv) * dt, 0.6 if p.mode == "strike" else 2.5)
+	p.off *= exp(-7.0 * dt)
+	var at := tg.behind(p.gap)
+	var nx := tg.behind(maxf(0.0, p.gap - 1.5))
+	var hd := Vector2(nx.x - at.x, nx.z - at.z)
+	if hd.length() > 0.05:
+		p.a = atan2(hd.y, hd.x)
+	var wob := 1.0 if p.mode == "hover" else maxf(0.0, 1.0 - p.strike_t * 5.0)
+	var side: float = (p.side + sin(p.hover_t * 7.0) * 0.35) * wob
+	p.pos = Vector2(at.x - sin(p.a) * side, at.z + cos(p.a) * side) + Vector2(p.off.x, p.off.z)
+	p.y = at.y + 0.9 + (0.8 + sin(p.hover_t * 9.0) * 0.12) * wob + p.off.y + minf(1.2, Vector2(p.off.x, p.off.z).length() * 0.12)
+	if p.mode == "strike" and p.gap < 1.7 and not tg.puppet:
+		if not hit_kart(tg, p):
+			_rocket_fizzle(p, "")            # just respawned: it passes harmlessly
+			return
+		p.life = 0.0
+		p.hit = true
+
+## Out of fuel, or nobody left to hit: a puff of smoke and it is gone.
+func _rocket_fizzle(p: Dictionary, why: String) -> void:
+	p.life = 0.0
+	p.hit = true
+	var at := Vector3(p.pos.x, p.y, p.pos.y)
+	for i in 7:
+		gore.puff(at, Vector3(randf_range(-2, 2), randf_range(0.5, 2.5), randf_range(-2, 2)), Color("f4f0fa"), randf_range(0.4, 0.7), 0.6, 0.5, true)
+	var tg: Kart = p.target
+	if why != "" and tg:
+		if tg.is_player:
+			Sfx.play("get")
+			msg(why, Color("ffb060"))
+		elif p.owner and p.owner.is_player:
+			msg(tg.sp.name + " outran your rocket!", Color("ffb060"))
+
+## Something was destroyed by something else in mid race.
+func _counter_fx(at: Vector3, big: bool) -> void:
+	gore.explosion(at, 20 if big else 14)
+	if not big:
+		return
+	gore.impact(at, Color("7fe8ff"), 5.0)
+	gore.impact(at, Color.WHITE, 3.0)
+	gore.ring(at - Vector3(0, 0.6, 0), Color("7fe8ff"), 7.0)
+	gore.sparkle(at, 22, [Color("7fe8ff"), Color("ffe36e"), Color.WHITE])
+	var vol := maxf(vol_at(Vector2(at.x, at.z)), 0.0)
+	if vol > 0.05:
+		Sfx.play("counter", vol)
+		Sfx.play("boom", vol * 0.6)
+
+## p and q destroyed each other (either way round). Same on every device.
+func _pair_destroyed(p: Dictionary, q: Dictionary) -> void:
+	var rk := p if p.type == "rocket" else (q if q.type == "rocket" else {})
+	var other := q if rk == p else p
+	var at := Vector3((p.pos.x + q.pos.x) * 0.5, maxf(p.y, q.y) + 0.3, (p.pos.y + q.pos.y) * 0.5)
+	var tg: Kart = rk.get("target") if not rk.is_empty() else null
+	var countered: bool = tg != null and other.owner == tg
+	_counter_fx(at, countered or p.speed > 0.0 and q.speed > 0.0)
+	for d in [p, q]:
+		d.life = 0.0
+		d.hit = true
+	if countered:
+		if tg.is_player:
+			fx.event("bump")
+			Pad.rumble("counter")
+			msg("COUNTERED!", Color("7fe8ff"), 2.0)
+		elif rk.owner and rk.owner.is_player:
+			msg(tg.sp.name + " countered your rocket!", Color("7fe8ff"))
+
+## Closest the two came to each other during the last step (they can be very fast).
+static func _swept(a0: Vector2, a1: Vector2, b0: Vector2, b1: Vector2) -> float:
+	var r0 := b0 - a0
+	var rv := (b1 - b0) - (a1 - a0)
+	var l := rv.length_squared()
+	var f := clampf(-r0.dot(rv) / l, 0.0, 1.0) if l > 0.000001 else 0.0
+	return (r0 + rv * f).length_squared()
+
+## Items hitting items. Rockets, saws and traps destroy each other; the one
+## exception is Slime, which a rocket flies straight over.
+func _item_clashes() -> void:
+	for i in projectiles.size():
+		var p := projectiles[i]
+		if p.life <= 0.0 or p.speed <= 0.0 or p.fly > 0.0 or p.get("warm", false):
+			continue
+		for j in projectiles.size():
+			var q := projectiles[j]
+			if q == p or q.life <= 0.0 or (q.speed > 0.0 and q.fly <= 0.0 and j < i):
+				continue
+			var both: bool = q.speed > 0.0 and q.fly <= 0.0
+			if p.type == "rocket" and q.type == "slime":
+				continue
+			var guided: bool = p.get("mode", "chase") != "chase" or q.get("mode", "chase") != "chase"
+			if both and (p.owner == q.owner or (p.type == "rocket" and q.type == "rocket" and p.target == q.target and p.target != null)):
+				continue               # your own shots, or two rockets after the same kart
+			if absf(p.y - q.y) > 2.6:
+				continue
+			# who decides: the kart being chased, otherwise the host
+			var rk := p if p.type == "rocket" and p.target != null else (q if q.type == "rocket" and q.target != null else {})
+			if not (_rocket_mine(rk) if not rk.is_empty() else (not online() or net.is_host)):
+				continue
+			var reach := 1.9 if guided else (1.4 if both else 1.12)
+			if _swept(p.prev, p.pos, q.prev, q.pos) < reach * reach:
+				if online():
+					net.send_kill(int(p.get("pid", -1)), int(q.get("pid", -1)))
+				_pair_destroyed(p, q)
+				break
+
+## Which slot to send backwards: with a rocket behind you, one that stops it.
+func _back_slot(k: Kart) -> int:
+	var cur := k.cur_slot()
+	if cur < 0:
+		return -1
+	var o := 1 - cur
+	if rocket_on(k):
+		for s in [cur, o]:
+			if k.items[s] in COUNTERS:
+				return s
+		for s in [cur, o]:
+			if k.items[s] == "shield":
+				return s
+	for s in [cur, o]:
+		if k.items[s] in ["mine", "fakebox", "slime", "saw", "rocket"]:
+			return s
+	return cur
+
+## One press: send something backwards.
+func fire_back(k: Kart) -> void:
+	var s := _back_slot(k)
+	if s < 0:
+		return
+	k.sel = s
+	use_item(k, -1)
+
+## The most urgent rocket after this kart ({} if none).
+func rocket_on(k: Kart) -> Dictionary:
+	var best := {}
+	for p in projectiles:
+		if p.type == "rocket" and p.target == k and p.life > 0.0 and not p.get("warm", false):
+			if best.is_empty() or p.get("hover_t", -1.0) > best.get("hover_t", -1.0):
+				best = p
+	return best
+
+## A computer racer reacts to a rocket behind it, with whatever it is really holding.
+func _ai_counter(k: Kart) -> void:
+	if k.ko > 0.0 or k.stun > 0.0 or k.spin > 0.0 or k.shield > 0.0:
+		return
+	for want in COUNTERS + ["shield", "boost"]:
+		for s in 2:
+			if k.items[s] == want:
+				k.sel = s
+				use_item(k, -1)
+				return
+
 func _update_projectiles(dt: float) -> void:
 	var N := world.N
+	for p in projectiles:
+		p.prev = p.pos
 	var i := projectiles.size() - 1
 	while i >= 0:
 		var p: Dictionary = projectiles[i]
@@ -1294,6 +1554,13 @@ func _update_projectiles(dt: float) -> void:
 				bd = dd
 				best = q
 		p.seg = best
+		if not p.has("prev"):
+			p.prev = p.pos
+		if p.get("mode", "chase") == "chase" and p.type == "rocket" and _rocket_can_catch(p):
+			_rocket_start_hover(p)
+		var guided: bool = p.get("mode", "chase") != "chase"
+		if guided:
+			_rocket_guided(p, dt)
 		if p.type == "rocket":
 			var tg: Kart = p.target
 			var aim_pt: Vector2
@@ -1301,7 +1568,8 @@ func _update_projectiles(dt: float) -> void:
 				aim_pt = tg.pos
 			else:
 				aim_pt = world.P[(best + 10 * int(p.dir) + N) % N]
-			p.a += clampf(Kart.adiff(p.a, atan2(aim_pt.y - p.pos.y, aim_pt.x - p.pos.x)), -4.0 * dt, 4.0 * dt)
+			if not guided:
+				p.a += clampf(Kart.adiff(p.a, atan2(aim_pt.y - p.pos.y, aim_pt.x - p.pos.x)), -4.0 * dt, 4.0 * dt)
 			p["trail"] = p.get("trail", 0.0) + dt
 			var tail := Vector3(p.pos.x, p.y, p.pos.y) - Vector3(cos(p.a), 0, sin(p.a)) * 0.9
 			while p.trail > 0.035:
@@ -1311,7 +1579,9 @@ func _update_projectiles(dt: float) -> void:
 					gore.puff(tail + jit, Vector3(0, 0.8, 0), Color("ffb347") if randf() < 0.5 else Color("ffe65a"), 0.42, 0.2)
 				else:
 					gore.puff(tail + jit, Vector3(0, 1.2, 0), Color("f4f0fa"), randf_range(0.4, 0.62), 0.55, 0.5, true)
-		if p.speed > 0.0:
+		if guided:
+			pass
+		elif p.speed > 0.0:
 			p.pos += Vector2(cos(p.a), sin(p.a)) * p.speed * dt
 			var nn := world.nearest_local(p.pos, best, 6)
 			var pfw: float = world.fence_at(int(nn.x), nn.y)
@@ -1335,6 +1605,8 @@ func _update_projectiles(dt: float) -> void:
 				elif p.fly > 0.0:
 					p.pos = foot + w * (pfw - 0.65)
 					p.speed = 0.0
+				elif p.type == "rocket" and p.target != null:
+					p.pos = foot + w * (pfw - 0.6)      # still chasing: slide along the fence
 				else:
 					p.life = 0.0
 			var g := world.ground(p.pos, world.nearest_local(p.pos, best, 4)).x
@@ -1351,26 +1623,16 @@ func _update_projectiles(dt: float) -> void:
 				p.y = g + (0.9 if p.type == "rocket" else 0.55)
 		else:
 			p.y = world.ground(p.pos, world.nearest_local(p.pos, best, 4)).x
-		if p.life > 0.0:
+		if p.life > 0.0 and not guided:
 			for k in racers:
 				if k.puppet or k.ko > 0.0 or (k == p.owner and p.t < 1.2):
 					continue
-				if k.pos.distance_squared_to(p.pos) < (2.25 if p.type == "slime" else 1.9) and absf(k.z - p.y) < 2.25:
+				var from: Vector2 = k.was[0] if not k.was.is_empty() and k.was[0].distance_squared_to(k.pos) < 16.0 else k.pos
+				if _swept(from, k.pos, p.prev, p.pos) < (2.25 if p.type == "slime" else 1.9) and absf(k.z - p.y) < 2.25:
 					if hit_kart(k, p):
 						p.life = 0.0
 						p.hit = true
 						break
-		if p.life > 0.0 and p.speed > 0.0 and p.fly <= 0.0 and (not online() or net.is_host):
-			for q in projectiles:
-				if q == p or q.speed > 0.0 or q.life <= 0.0:
-					continue
-				if q.pos.distance_squared_to(p.pos) < 1.25:
-					if online():
-						net.send_kill(int(p.get("pid", -1)), int(q.get("pid", -1)))
-					q.life = 0.0
-					p.life = 0.0
-					gore.explosion(Vector3(q.pos.x, q.y + 0.3, q.pos.y), 14)
-					break
 		var node: Node3D = p.node
 		node.global_position = Vector3(p.pos.x, p.y, p.pos.y)
 		node.rotation.y = atan2(-cos(p.a), -sin(p.a))
@@ -1408,12 +1670,15 @@ func _update_projectiles(dt: float) -> void:
 			bx.rotation = Vector3(-(t * 0.9 + 1.7), -t * 1.3, 0)
 			bx.position.y = 1.0 + sin(t * 3.0) * 0.15
 			bx.material_override.set_shader_parameter("albedo", Color.from_hsv(fmod(t * 0.25 + 0.3, 1.0), 0.55, 1.0))
+		i -= 1
+	_item_clashes()
+	for j in range(projectiles.size() - 1, -1, -1):
+		var p := projectiles[j]
 		if p.life <= 0.0:
 			if not p.hit and (p.type == "rocket" or p.type == "saw"):
 				gore.explosion(Vector3(p.pos.x, p.y, p.pos.y), 20 if p.type == "rocket" else 8)
-			node.queue_free()
-			projectiles.remove_at(i)
-		i -= 1
+			p.node.queue_free()
+			projectiles.remove_at(j)
 
 func _update_boxes(dt: float) -> void:
 	if mode == "tt":

@@ -10,14 +10,14 @@ static var device := -1
 static var kind := "xbox"
 
 const NAMES := {
-	"xbox": {"gas": "A", "brake": "B", "drift": "RB", "item": "LB", "item2": "X", "look": "Y", "gas2": "RT", "brake2": "LT", "cam": "View", "pause": "Menu"},
-	"ps": {"gas": "Cross", "brake": "Circle", "drift": "R1", "item": "L1", "item2": "Square", "look": "Triangle", "gas2": "R2", "brake2": "L2", "cam": "Share", "pause": "Options"},
-	"switch": {"gas": "B", "brake": "A", "drift": "R", "item": "L", "item2": "Y", "look": "X", "gas2": "ZR", "brake2": "ZL", "cam": "Minus", "pause": "Plus"},
+	"xbox": {"gas": "A", "brake": "B", "drift": "RB", "item": "LB", "back": "X", "look": "Y", "gas2": "RT", "brake2": "LT", "cam": "View", "pause": "Menu"},
+	"ps": {"gas": "Cross", "brake": "Circle", "drift": "R1", "item": "L1", "back": "Square", "look": "Triangle", "gas2": "R2", "brake2": "L2", "cam": "Share", "pause": "Options"},
+	"switch": {"gas": "B", "brake": "A", "drift": "R", "item": "L", "back": "Y", "look": "X", "gas2": "ZR", "brake2": "ZL", "cam": "Minus", "pause": "Plus"},
 }
 
 const BUTTONS := {
 	"accelerate": [JOY_BUTTON_A], "brake": [JOY_BUTTON_B], "drift": [JOY_BUTTON_RIGHT_SHOULDER],
-	"use_item": [JOY_BUTTON_LEFT_SHOULDER, JOY_BUTTON_X], "look_back": [JOY_BUTTON_Y],
+	"use_item": [JOY_BUTTON_LEFT_SHOULDER], "fire_back": [JOY_BUTTON_X, JOY_BUTTON_DPAD_DOWN], "look_back": [JOY_BUTTON_Y],
 	"swap_item": [JOY_BUTTON_DPAD_UP], "camera": [JOY_BUTTON_BACK], "pause": [JOY_BUTTON_START],
 	"respawn": [JOY_BUTTON_RIGHT_STICK], "ui_accept": [JOY_BUTTON_A],
 }
@@ -131,12 +131,12 @@ static func steer() -> float:
 		v = 1.0
 	return clampf(v, -1.0, 1.0)
 
-## Item aim: stick up = throw forwards, stick or d-pad down = drop behind.
+## Item aim: stick up = throw forwards, stick down = drop behind (X or d-pad down does it in one press).
 static func aim() -> int:
 	if device < 0:
 		return 0
 	var y := Input.get_joy_axis(device, JOY_AXIS_LEFT_Y)
-	if y > 0.55 or Input.is_joy_button_pressed(device, JOY_BUTTON_DPAD_DOWN):
+	if y > 0.55:
 		return -1
 	return 1 if y < -0.55 else 0
 
@@ -171,6 +171,10 @@ static func rumble(what: String, amount := 1.0) -> void:
 			weak = 0.7; strong = 0.9; ms = 350
 		"zap":
 			weak = 1.0; strong = 0.3; ms = 900
+		"lock":            # a rocket behind you: stronger as it gets closer to striking
+			weak = 0.35 + 0.5 * amount; strong = 0.15 + 0.6 * amount; ms = 110
+		"counter":
+			weak = 0.8; strong = 0.7; ms = 260
 		"ko":
 			weak = 1.0; strong = 1.0; ms = 600
 	var now := Time.get_ticks_msec()
