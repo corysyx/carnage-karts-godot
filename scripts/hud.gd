@@ -51,7 +51,6 @@ func setup(r: Node) -> void:
 	_build_results()
 	_build_pause()
 	set_crt(race.settings.get_value("video", "crt", true))
-	set_aa(race.settings.get_value("video", "aa", true))
 
 # ------------------------------------------------------------------ widgets
 func _style(col: Color, radius := 14, border := Color(1, 1, 1, 0.25)) -> StyleBoxFlat:
@@ -177,15 +176,6 @@ func set_crt(on: bool) -> void:
 	race.settings.set_value("video", "crt", on)
 	race.settings.save("user://settings.cfg")
 
-const RES_SCALES := [0.5, 0.7, 0.85, 1.0]
-
-## 3D render resolution (the HUD and menus always stay sharp).
-func set_res(scale: float) -> void:
-	get_viewport().scaling_3d_scale = scale
-	get_viewport().scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
-	race.settings.set_value("video", "res", scale)
-	race.settings.save("user://settings.cfg")
-
 ## Fullscreen: the browser's Fullscreen API on the web (Android, desktop),
 ## window fullscreen on desktop builds. iPhones don't allow it for web pages,
 ## so explain the Add to Home Screen route there.
@@ -222,11 +212,6 @@ func _flash_note(t: String) -> void:
 	note_label.text = t
 	note_label.visible = true
 	get_tree().create_timer(7.0).timeout.connect(func(): note_label.visible = false)
-
-func set_aa(on: bool) -> void:
-	get_viewport().msaa_3d = Viewport.MSAA_4X if on else Viewport.MSAA_DISABLED
-	race.settings.set_value("video", "aa", on)
-	race.settings.save("user://settings.cfg")
 
 # ------------------------------------------------------------------ flow
 func set_shadows(on: bool) -> void:
@@ -820,8 +805,9 @@ func _build_settings() -> void:
 	_seg(left, "Camera:", ["Normal", "Far", "Bumper"], race.cam_mode - 1, func(i): race.set_cam_mode(i + 1))
 	_seg(left, "Speed effects:", ["Off", "Low", "Full"], race.fx.level, func(i): race.fx.set_level(i))
 	_seg(left, "Motion blur:", ["Off", "On"], 1 if race.fx.motion_blur else 0, func(i): race.fx.set_blur(i == 1))
-	_seg(right, "Resolution:", ["50%", "70%", "85%", "100%"], RES_SCALES.find(float(st.get_value("video", "res", 1.0))) if RES_SCALES.has(float(st.get_value("video", "res", 1.0))) else 3, func(i): set_res(RES_SCALES[i]))
-	_seg(right, "Anti-aliasing:", ["Off", "On"], 1 if st.get_value("video", "aa", true) else 0, func(i): set_aa(i == 1))
+	_seg(right, "Resolution:", View3D.MODE_NAME, race.view.mode, func(i): race.view.set_mode(i))
+	_seg(right, "Smooth edges:", ["Off", "On"], 1 if race.view.smooth else 0, func(i): race.view.set_smooth(i == 1))
+	_seg(right, "Pixel look:", ["Off", "On"], 1 if race.view.pixel else 0, func(i): race.view.set_pixel(i == 1))
 	_seg(right, "CRT filter:", ["Off", "On"], 1 if st.get_value("video", "crt", true) else 0, func(i): set_crt(i == 1))
 	right.add_child(_label("Joypad", 22, Color("ffd2a0"), 6))
 	Pad.rumble_on = st.get_value("input", "rumble", true)
@@ -1125,6 +1111,13 @@ func T(s: String, x: float, y: float, size: float, align := HORIZONTAL_ALIGNMENT
 	draw_string_outline(font, Vector2(px, y * u), s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, maxi(2, int(fs * 0.22)), INKC)
 	draw_string(font, Vector2(px, y * u), s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
 
+## Big centred text that grows or shrinks. The letters are made once at one size and
+## the drawing is scaled: a new size every frame would rebuild the lettering each time.
+func TZ(s: String, x: float, y: float, size: float, zoom: float, col: Color) -> void:
+	draw_set_transform(Vector2(x, y) * u, 0.0, Vector2(zoom, zoom))
+	T(s, 0, 0, size, HORIZONTAL_ALIGNMENT_CENTER, col)
+	draw_set_transform(Vector2.ZERO)
+
 func C(x: float, y: float, r: float, col: Color) -> void:
 	draw_circle(Vector2(x, y) * u, r * u, col)
 
@@ -1259,7 +1252,7 @@ func _draw_lock_on() -> void:
 	if P == null or race.cam == null or not (race.state == "race" or race.state == "finished"):
 		lock_target = null
 		return
-	var dt := get_process_delta_time()
+	var dt := draw_dt
 	# reticle on whoever a Carrot Rocket would chase right now
 	var tg: Kart = null
 	if P.cur_item() == "rocket" and P.ko <= 0.0 and not P.finished and P.roulette <= 0.0:
@@ -1273,7 +1266,7 @@ func _draw_lock_on() -> void:
 		lock_t += dt
 		var wp := Vector3(tg.pos.x, tg.z + 0.9, tg.pos.y)
 		if not race.cam.is_position_behind(wp):
-			var sp: Vector2 = race.cam.unproject_position(wp) / u
+			var sp: Vector2 = race.view.project(wp) / u
 			var snap := clampf(lock_t / 0.25, 0.0, 1.0)
 			var r := lerpf(34.0, 13.0, snap) + sin(race.t * 8.0) * 0.8 * snap
 			var col := Color(1.0, 0.25, 0.3, 0.35 + 0.6 * snap)
@@ -1538,9 +1531,9 @@ func _draw() -> void:
 		var n := ceili(race.cd)
 		if n > 0 and n <= 3:
 			var sc: float = 1.0 + (race.cd - floorf(race.cd)) * 0.5
-			T(str(n), CX, 105, 44 * sc, HORIZONTAL_ALIGNMENT_CENTER, [Color("7be05a"), YELLOW, Color("ff7a8a")][n - 1])
+			TZ(str(n), CX, 105, 44, sc, [Color("7be05a"), YELLOW, Color("ff7a8a")][n - 1])
 	if race.go_t > 0.0:
-		T("GO!", CX, 105, 44 + (1.0 - race.go_t) * 20.0, HORIZONTAL_ALIGNMENT_CENTER, Color("7be05a"))
+		TZ("GO!", CX, 105, 44, 1.0 + (1.0 - race.go_t) * 0.45, Color("7be05a"))
 	if P.ko > 0.0 and not P.drown and race.gore_level > 0:
 		T("SPLAT!", CX, 110, 30, HORIZONTAL_ALIGNMENT_CENTER, Color("ff5a6e"))
 	# while the big GO! is up, messages sit below it, then glide back up as it fades
@@ -1564,15 +1557,22 @@ func _draw() -> void:
 	_draw_start_meter()
 	_draw_lock_on()
 
+var map_key: Array = []
+var map_pts := PackedVector2Array()
+
 func _draw_minimap(o: Vector2, s: float) -> void:
 	var w: WorldGen = race.world
 	var sc := s / (2.0 * w.map_half)
 	var lw := clampf(sc * 3.0, 0.45, 1.6)
 	var c := o + Vector2(s, s) * 0.5
-	var pts := PackedVector2Array()
-	for i in range(0, w.N + 1, 4):
-		var p := w.P[i % w.N]
-		pts.append((c + p * sc) * u)
+	# the track line only changes with the track or the window
+	var mk := [w.get_instance_id(), c, sc, u]
+	if mk != map_key:
+		map_key = mk
+		map_pts = PackedVector2Array()
+		for i in range(0, w.N + 1, 4):
+			map_pts.append((c + w.P[i % w.N] * sc) * u)
+	var pts := map_pts
 	draw_polyline(pts, Color(0.16, 0.09, 0.19, 0.75), 7.0 * u * lw)
 	draw_polyline(pts, Color.WHITE, 3.5 * u * lw)
 	C(c.x + w.P[0].x * sc, c.y + w.P[0].y * sc, 2.5, YELLOW)
@@ -1612,6 +1612,19 @@ func _draw_touch() -> void:
 		C(joy_origin.x, joy_origin.y, 26, Color(0.16, 0.09, 0.19, 0.25))
 		draw_arc(joy_origin * u, 26 * u, 0, TAU, 32, Color(1, 1, 1, 0.45), 2.0 * u)
 		C(joy_pos.x, joy_pos.y, 11, Color(1, 1, 1, 0.7))
+
+var hud_skip := false
+## Called every frame by the race. When running fast, the display only needs redrawing
+## every other frame, unless something on it is moving quickly.
+func refresh(dt: float) -> void:
+	hud_skip = not hud_skip and dt < 0.021 and race.state == "race" and race.go_t <= 0.0 and lock_target == null and not joy_active \
+		and screen_blood.is_empty() and race.hit_flash <= 0.0 and race.zap_flash <= 0.0 and race.player.swarm <= 0.0
+	if not hud_skip:
+		draw_dt = dt * (2.0 if skipped else 1.0)
+		queue_redraw()
+	skipped = hud_skip
+var skipped := false
+var draw_dt := 0.016
 
 func _process(dt: float) -> void:
 	if race == null or race.paused:

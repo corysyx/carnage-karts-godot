@@ -61,7 +61,7 @@ func setup(r: Node, w: WorldGen) -> void:
 	mm_ball = _mm_shader(ball, 64, preload("res://shaders/fx_eye.gdshader"), {})
 	var gib := preload("res://shaders/fx_gib.gdshader")
 	var drop := SphereMesh.new()
-	drop.radius = 0.5; drop.height = 1.0; drop.radial_segments = 10; drop.rings = 5
+	drop.radius = 0.5; drop.height = 1.0; drop.radial_segments = 7; drop.rings = 3
 	mm_blood = _mm_shader(drop, MAX_BLOOD, gib, {"ink": Color("7a0a18"), "rim": 0.16})
 	mm_lump = _mm_shader(_lump_mesh(), MAX_GIB, gib, {})
 	mm_bone = _mm_shader(_bone_mesh(), MAX_GIB, gib, {})

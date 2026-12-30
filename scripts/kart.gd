@@ -99,6 +99,7 @@ var steer_s := 0.0
 ## Sideways shove from bumping another kart (m/s), fades out quickly.
 var nudge := Vector2.ZERO
 var last_thr := 0.0
+var was: Array = []            # pos, z, a, spin, drift one step ago (for drawing in between)
 var p_start := Vector2.ZERO    # where the kart was at the start of this physics step
 var ob_stuck := 0.0          # time spent pressing into a tree/rock without moving
 var ob_cool := 0.0
@@ -1063,8 +1064,25 @@ func _place_blob(va: float, lean: Basis) -> void:
 	blob.global_transform = Transform3D((lean if on_ground else Basis.IDENTITY) * yaw * Basis.from_scale(Vector3(1.75 * k, 1, 2.5 * k)),
 		Vector3(pos.x + fall.x, gy + 0.09, pos.y + fall.y))
 
+const INK_NEAR := 26.0       # past this the kart's ink shell is under a pixel; the screen ink still outlines it
+var ink_on := true
+var ink_parts: Array = []    # [mesh, its outline]
+
+func _update_ink() -> void:
+	var d: float = race.cam.global_position.distance_to(global_position)
+	var want := d < (INK_NEAR + 3.0 if ink_on else INK_NEAR)
+	if want == ink_on:
+		return
+	ink_on = want
+	if ink_parts.is_empty():
+		for m in model.find_children("Merged", "MeshInstance3D", true, false):
+			ink_parts.append([m.material_override, m.material_override.next_pass])
+	for e in ink_parts:
+		e[0].next_pass = e[1] if want else null
+
 func sync_visual(dt: float) -> void:
 	anim_t += dt
+	_update_ink()
 	if ko > 0.0:
 		blob.visible = false
 		global_position = ko_pos

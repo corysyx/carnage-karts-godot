@@ -84,7 +84,7 @@ func _init() -> void:
 	btn(JOY_BUTTON_A, true); await wait(3); btn(JOY_BUTTON_A, false); await wait(3)
 	r.hud.show_results()
 	r.state = "results"
-	await wait(60)
+	await create_timer(1.0).timeout
 	var f := root.gui_get_focus_owner()
 	check("results highlight a button", f is Button and f.is_visible_in_tree())
 	r.hud.to_menu()

@@ -2,7 +2,7 @@ class_name Fx
 extends Node
 ## Sense-of-speed effects for the player's view:
 ##  - camera: dynamic FOV, pull-back/surge, drift roll and swing, layered shake
-##  - screen: zoom blur, anime speed lines, boost flash + vignette (speed_fx.gdshader)
+##  - screen: zoom blur, anime speed lines, boost flash + vignette (view3d.gdshader)
 ##  - wind streaks: thin lines whipping past the camera at high speed
 ##  - wind rush sound
 ## Level (Settings > Speed effects): 0 off, 1 low (no blur, softer), 2 full.
@@ -33,8 +33,7 @@ var trauma := 0.0          # event shake (decays); shake = trauma^2
 var t := 0.0
 var noise := FastNoiseLite.new()
 
-var layer: CanvasLayer
-var rect: ColorRect
+var screen_on := false
 var mat: ShaderMaterial
 var streaks: MultiMeshInstance3D
 var streak_pos: Array[Vector3] = []
@@ -46,17 +45,7 @@ func setup(r: Node) -> void:
 	noise.fractal_octaves = 2
 	level = int(race.settings.get_value("video", "speed_fx", 2))
 	motion_blur = bool(race.settings.get_value("video", "motion_blur", true))
-	layer = CanvasLayer.new()
-	layer.layer = -1                # over the 3D view, under the HUD
-	add_child(layer)
-	rect = ColorRect.new()
-	rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	mat = ShaderMaterial.new()
-	mat.shader = preload("res://shaders/speed_fx.gdshader")
-	rect.material = mat
-	rect.visible = false
-	layer.add_child(rect)
+	mat = race.view.mat             # the speed effects are part of the shader that shows the 3D picture
 	# wind streaks
 	var box := BoxMesh.new()
 	box.size = Vector3(0.018, 0.018, 3.2)
@@ -94,6 +83,14 @@ func mode_gain() -> Vector2:
 		0: return Vector2(1.3, 1.2)
 		3: return Vector2(0.75, 0.8)
 	return Vector2(1.0, 1.0)
+
+func _screen(blur: float, lines: float, fl: float, vig: float) -> void:
+	screen_on = blur + lines + fl + vig > 0.0
+	mat.set_shader_parameter("blur", blur)
+	mat.set_shader_parameter("lines", lines)
+	mat.set_shader_parameter("line_col", line_col)
+	mat.set_shader_parameter("flash", fl)
+	mat.set_shader_parameter("vignette", vig)
 
 func set_level(l: int) -> void:
 	level = l
@@ -161,7 +158,8 @@ func update(dt: float) -> void:
 		yaw_off = 0.0
 		shake_pos = Vector3.ZERO
 		shake_rot = Vector3.ZERO
-		rect.visible = false
+		if screen_on:
+			_screen(0.0, 0.0, 0.0, 0.0)
 		streaks.multimesh.visible_instance_count = 0
 		Sfx.wind_update(0.0)
 		if race.cam:
@@ -223,13 +221,10 @@ func update(dt: float) -> void:
 	blur = minf(blur * gain.y, 0.5)
 	var vig := (clampf((s - 0.7) * 0.6, 0.0, 0.25) + (0.15 if boosting else 0.0)) * gain.y
 	var any := blur > 0.01 or lines > 0.01 or flash > 0.01 or vig > 0.01
-	rect.visible = any
 	if any:
-		mat.set_shader_parameter("blur", blur)
-		mat.set_shader_parameter("lines", lines)
-		mat.set_shader_parameter("line_col", line_col)
-		mat.set_shader_parameter("flash", flash)
-		mat.set_shader_parameter("vignette", vig)
+		_screen(blur, lines, flash, vig)
+	elif screen_on:
+		_screen(0.0, 0.0, 0.0, 0.0)
 	# --- wind streaks around the camera
 	var wind := clampf((s - 0.6) * 2.0, 0.0, 1.0)
 	if boosting:

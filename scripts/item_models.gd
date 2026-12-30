@@ -2,23 +2,45 @@ class_name ItemModels
 extends RefCounted
 ## Low-poly models for items in the world. Forward is -Z.
 
-## "?" printed on all six faces of an item-box cube (they turn with the box).
-static func box_faces(mi: MeshInstance3D, text: String, half := 0.46) -> void:
-	var dirs := [Vector3.FORWARD, Vector3.BACK, Vector3.LEFT, Vector3.RIGHT, Vector3.UP, Vector3.DOWN]
-	for d in dirs:
-		var l := Label3D.new()
-		l.text = text
-		l.font_size = 80
-		l.outline_size = 16
-		l.pixel_size = 0.0075
-		l.outline_modulate = Color("2a1830")
-		l.double_sided = false
-		l.position = d * half
-		if absf(d.y) > 0.5:
-			l.rotation = Vector3(-PI / 2 * d.y, 0, 0)
-		else:
-			l.rotation = Vector3(0, atan2(d.x, d.z), 0)
-		mi.add_child(l)
+static var _marks_mat: StandardMaterial3D
+static var _marks := {}
+
+## Six little pictures of "?" (or the Zap Box's upside-down one) just off the faces
+## of an item-box cube, as one mesh. They turn with the box.
+static func box_marks(text: String, half := 0.46, size := 0.77) -> Mesh:
+	if _marks.has(text):
+		return _marks[text]
+	var u0 := 0.5 if text == "¿" else 0.0
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for d: Vector3 in [Vector3.FORWARD, Vector3.BACK, Vector3.LEFT, Vector3.RIGHT, Vector3.UP, Vector3.DOWN]:
+		var up := Vector3.UP if absf(d.y) < 0.5 else Vector3(0, 0, -d.y)
+		var rt := up.cross(d)
+		var c := d * half
+		var h := size * 0.5
+		var v := [c - rt * h + up * h, c + rt * h + up * h, c + rt * h - up * h, c - rt * h - up * h]
+		var t := [Vector2(u0, 0), Vector2(u0 + 0.5, 0), Vector2(u0 + 0.5, 1), Vector2(u0, 1)]
+		for i in [0, 1, 2, 0, 2, 3]:
+			st.set_normal(d)
+			st.set_uv(t[i])
+			st.add_vertex(v[i])
+	_marks[text] = st.commit()
+	return _marks[text]
+
+static func marks_mat() -> Material:
+	if _marks_mat == null:
+		_marks_mat = StandardMaterial3D.new()
+		_marks_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_marks_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_marks_mat.albedo_texture = preload("res://assets/fx/box_marks.png")
+	return _marks_mat
+
+static func box_faces(mi: MeshInstance3D, text: String) -> void:
+	var q := MeshInstance3D.new()
+	q.mesh = box_marks(text)
+	q.material_override = marks_mat()
+	q.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.add_child(q)
 
 ## No shading bands: for flames, lights and highlight chips.
 static func _glow(mi: MeshInstance3D) -> MeshInstance3D:

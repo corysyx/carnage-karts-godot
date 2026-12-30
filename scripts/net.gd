@@ -227,7 +227,7 @@ func _process(dt: float) -> void:
 					_on_peer_disconnected(id)
 		send_t += dt
 		if send_t >= SEND_DT:
-			send_t = 0.0
+			send_t = minf(send_t - SEND_DT, SEND_DT)
 			_send_states()
 
 

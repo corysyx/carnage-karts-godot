@@ -76,6 +76,7 @@ var tt_record := false
 var menu_view := "orbit"                  # "orbit" (track) or "garage" (character showcase)
 var net: Net
 var fx: Fx
+var view: View3D               # draws the 3D picture and puts it on screen
 var net_roster: Array = []                 # online: [[sp_idx, owner net id], ...] per grid slot
 var net_diff := 1
 var pid_n := 0
@@ -103,7 +104,11 @@ func _ready() -> void:
 	cam = Camera3D.new()
 	cam.fov = 72.0
 	cam.far = 600.0
-	add_child(cam)
+	view = View3D.new()
+	add_child(view)
+	view.setup(self)
+	view.vp.add_child(cam)
+	cam.make_current()
 	fx = Fx.new()
 	add_child(fx)
 	fx.setup(self)
@@ -116,7 +121,7 @@ func _ready() -> void:
 	pad = Pad.new()
 	add_child(pad)
 	pad.setup(self, hud)
-	hud.set_res(float(settings.get_value("video", "res", 1.0)))
+	view.apply()
 	var web_demo := OS.has_feature("web") and str(JavaScriptBridge.eval("location.hash", true)) == "#demo"
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--shots="):
@@ -157,9 +162,10 @@ func _ready() -> void:
 		if nt != "" and nt != "null":
 			uargs = ["--autotest", "--net-host" if nt == "host" else "--net-join=" + nt]
 			Env.set_shadows(false)
-			hud.set_aa(false)
 			hud.set_crt(false)
-			get_viewport().scaling_3d_scale = 0.4
+			view.smooth = false
+			view.fixed_scale = 0.4
+			view.apply()
 			var mp := str(JavaScriptBridge.eval("new URLSearchParams(location.search).get('map') || ''", true))
 			if mp != "" and mp != "null":
 				load_map(int(mp))
@@ -220,9 +226,9 @@ func _perf_flags() -> void:
 		t.process_mode = Node.PROCESS_MODE_ALWAYS
 		add_child(t)
 		t.timeout.connect(func() -> void:
-			l.text = "%d fps   %dk triangles   %d draws" % [Engine.get_frames_per_second(),
+			l.text = "%d fps   %dk triangles   %d draws   3D %dx%d" % [Engine.get_frames_per_second(),
 				int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)) / 1000,
-				int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))])
+				int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)), view.vp.size.x, view.vp.size.y])
 
 func save_settings() -> void:
 	settings.set_value("game", "critter", selected)
@@ -241,9 +247,10 @@ func load_map(i: int) -> void:
 	for p in projectiles:
 		p.node.queue_free()
 	projectiles.clear()
-	for b in boxes:
-		b.node.queue_free()
 	boxes.clear()
+	for mi in [mm_box, mm_mark]:
+		if mi:
+			mi.queue_free()
 	if world:
 		for k in racers:
 			k.ghost.queue_free()
@@ -409,15 +416,31 @@ func _build_boxes() -> void:
 		var pm := PlaneMesh.new()
 		pm.size = Vector2(1, 1)
 		world._multimesh(pm, blobs, WorldGen.shadow_mat(true, 0.8), "BoxShadows")
+	# every box on the track is drawn in one go: cubes (with their outline) and "?" marks
+	mm_box = _box_batch(bm, WorldGen.toon(Color.WHITE, false, 0.04), true)
+	mm_mark = _box_batch(ItemModels.box_marks("?"), ItemModels.marks_mat(), false)
 	for spot in world.box_spots:
-		var n := Node3D.new()
-		var mi := MeshInstance3D.new()
-		mi.mesh = bm
-		mi.material_override = WorldGen.toon(Color.WHITE, false, 0.04)
-		n.add_child(mi)
-		ItemModels.box_faces(mi, "?")
-		add_child(n)
-		boxes.append({"node": n, "mesh": mi, "pos": spot + Vector3(0, 1.0, 0), "active": true, "t": 0.0, "ph": randf() * 6.0})
+		boxes.append({"pos": spot + Vector3(0, 1.0, 0), "active": true, "t": 0.0, "ph": randf() * 6.0})
+
+var mm_box: MultiMeshInstance3D
+var mm_mark: MultiMeshInstance3D
+const BOX_FAR := 220.0        # boxes further than this are not drawn (deep in the fog)
+
+func _box_batch(mesh: Mesh, m: Material, cols: bool) -> MultiMeshInstance3D:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = cols
+	mm.mesh = mesh
+	mm.instance_count = maxi(1, world.box_spots.size())
+	mm.visible_instance_count = 0
+	var mi := MultiMeshInstance3D.new()
+	mi.multimesh = mm
+	mi.material_override = m
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# only boxes near the view are filled in, so never cull the batch itself
+	mi.custom_aabb = AABB(Vector3(-2000, -200, -2000), Vector3(4000, 400, 4000))
+	add_child(mi)
+	return mi
 
 ## Begin a mode from the menus. For Grand Prix this starts round 1.
 func begin_mode(m: String) -> void:
@@ -442,7 +465,6 @@ func start_race() -> void:
 	projectiles.clear()
 	for b in boxes:
 		b.active = mode != "tt"
-		b.node.visible = mode != "tt"
 	msgs.clear()
 	finish_count = 0
 	tt_record = false
@@ -456,8 +478,12 @@ func start_race() -> void:
 		state = "loading"
 		load_f = 0
 		load_t = 0.0
+	view.reset_auto()
 	cd = 3.99
 	last_num = 4
+	item_pressed = false
+	step_acc = 0.0
+	blend_a = 1.0
 	gas_press_cd = 9.0
 	race_time = 0.0
 	go_t = 0.0
@@ -821,7 +847,6 @@ func net_box(i: int) -> void:
 		var b: Dictionary = boxes[i]
 		b.active = false
 		b.t = 3.0
-		b.node.visible = false
 		gore.sparkle(b.pos, 16)
 		gore.pop(b.pos, Color("ffe36e"))
 
@@ -972,6 +997,7 @@ func _ai_items(k: Kart, dt: float) -> void:
 
 # ------------------------------------------------------------------ main loop
 func _process(dt: float) -> void:
+	var raw_dt := minf(dt, 0.25)
 	dt = minf(dt, 0.05)
 	if paused:
 		hud.queue_redraw()
@@ -1035,57 +1061,16 @@ func _process(dt: float) -> void:
 			for k in racers:
 				ln += "%s%s p=%d (%.0f,%.0f) ko=%.1f | " % [k.sp.name, "*" if k.puppet else "", k.prog, k.pos.x, k.pos.y, k.ko]
 			print(ln)
-		race_time += dt
 		if go_t > 0.0:
 			go_t -= dt
-		var pk := player.prog
-		var diff := net_diff if online() else difficulty
-		if online():
-			# AI rubber-bands against the leading human
-			for k in racers:
-				if k.net_owner != 0:
-					pk = maxi(pk, k.prog)
-		for k in racers:
-			if k.puppet:
-				k.net_tick(dt)
-				continue
-			if k.is_player or k.net_owner != 0:
-				k.skill_mul = 0.9 if k.finished else 1.0
-			else:
-				k.skill_mul = k.skill * DIFF_MUL[diff] * (1.0 + clampf(float(pk - k.prog) / (world.N * 0.5), -0.1, 0.12 if diff > 0 else 0.04))
-			var inp := player_input() if (k.is_player and not k.finished and not autotest) else k.ai_input(dt)
-			k.step(dt, inp)
-			if not k.is_player or k.finished or autotest:
-				_ai_items(k, dt)
-		if item_pressed and not player.finished:
-			use_item(player, aim_dir())
-		_collide_racers()
-		_update_projectiles(dt)
-		_update_boxes(dt)
-		order = racers.duplicate()
-		order.sort_custom(func(x, y): return _key(x) > _key(y))
-		for i in order.size():
-			order[i].rank = i
-		if state == "finished":
-			fin_t += dt
-			if fin_t > 3.6:
-				state = "results"
-				_on_results()
-				hud.show_results()
-				if autotest:
-					var line := ""
-					for k in order:
-						line += "%s lap=%d fin=%s t=%.1f kills=%d kos=%d mt=%s air=%d | " % [k.sp.name, k.lap, k.finished, k.finish_time, k.kills, k.kos, k.mt_count, k.air_n]
-					print("RESULT [%s %s%s] " % [mode, theme().name, (" online id=%d" % net.my_id) if online() else ""], line, " decals=", gore.dec_n, " gp=", gp_points, " rec=", tt_record)
-					if online():
-						get_tree().create_timer(12.0).timeout.connect(get_tree().quit)
-						return
-					if mode == "gp" and gp_round < Tracks.THEMES.size() - 1:
-						next_gp_race()
-						return
-					if not OS.has_feature("web"):
-						get_tree().quit()
-	item_pressed = false
+		var n := _steps_for(raw_dt)
+		for i in n:
+			_remember()
+			_race_step(STEP)
+			item_pressed = false
+			if state != "race" and state != "finished":
+				break
+	_show_between(blend_a)
 	for k in racers:
 		k.sync_visual(dt)
 	_update_boxes_visual()
@@ -1112,8 +1097,121 @@ func _process(dt: float) -> void:
 			Sfx.play("buzz", 0.55)
 	fx.update(dt)
 	_follow_cam(dt)
+	_back_to_true()
 	Sfx.engine_update((state == "race" or state == "countdown") and player.ko <= 0.0, player.speed, player.boost > 0.0)
-	hud.queue_redraw()
+	hud.refresh(dt)
+
+# ------------------------------------------------------------------ fixed steps
+## The race always runs in steps of 1/60 s, however fast or slow the screen is, so
+## karts, items and lap times are the same for everyone. Screens faster than 60 Hz
+## show the moment in between two steps.
+const STEP := 1.0 / 60.0
+const MAX_STEPS := 7          # below about 9 fps the race slows down instead of jumping
+var step_acc := 0.0
+var step_avg := 1.0 / 60.0
+var blend_a := 1.0            # how far between the last two steps to draw (1 = newest)
+
+func _steps_for(dt: float) -> int:
+	step_avg = lerpf(step_avg, minf(dt, 0.1), 0.05)
+	if absf(step_avg - STEP) < STEP * 0.025 and absf(dt - STEP) < STEP * 0.35:
+		# a 60 Hz screen: exactly one step per picture, with no added delay
+		step_acc = 0.0
+		blend_a = 1.0
+		return 1
+	step_acc += dt
+	var n := int(step_acc / STEP + 0.0001)
+	step_acc = maxf(0.0, step_acc - n * STEP)
+	if n > MAX_STEPS:
+		n = MAX_STEPS
+	blend_a = clampf(step_acc / STEP, 0.0, 1.0)
+	return n
+
+## Before a step: note where everything is, for drawing in between.
+func _remember() -> void:
+	for k in racers:
+		k.was = [k.pos, k.z, k.a, k.spin_a, k.drift_vis]
+	for p in projectiles:
+		p.was = Vector3(p.pos.x, p.y, p.pos.y)
+
+var _true_state: Array = []
+## Move the karts to the in-between moment just for drawing. _back_to_true undoes it.
+func _show_between(f: float) -> void:
+	_true_state.clear()
+	if f >= 0.999 or not (state == "race" or state == "finished"):
+		return
+	for k in racers:
+		_true_state.append([k, k.pos, k.z, k.a, k.spin_a, k.drift_vis])
+		if k.was.is_empty() or k.ko > 0.0 or k.was[0].distance_squared_to(k.pos) > 16.0:
+			continue
+		k.pos = k.was[0].lerp(k.pos, f)
+		k.z = lerpf(k.was[1], k.z, f)
+		k.a = k.was[2] + Kart.adiff(k.was[2], k.a) * f
+		if absf(k.spin_a - k.was[3]) < 1.0:
+			k.spin_a = lerpf(k.was[3], k.spin_a, f)
+		k.drift_vis = lerpf(k.was[4], k.drift_vis, f)
+	for p in projectiles:
+		if p.has("was"):
+			p.node.global_position = p.was.lerp(Vector3(p.pos.x, p.y, p.pos.y), f)
+
+func _back_to_true() -> void:
+	for e in _true_state:
+		var k: Kart = e[0]
+		k.pos = e[1]
+		k.z = e[2]
+		k.a = e[3]
+		k.spin_a = e[4]
+		k.drift_vis = e[5]
+	_true_state.clear()
+
+func _race_step(dt: float) -> void:
+	race_time += dt
+	var pk := player.prog
+	var diff := net_diff if online() else difficulty
+	if online():
+		# AI rubber-bands against the leading human
+		for k in racers:
+			if k.net_owner != 0:
+				pk = maxi(pk, k.prog)
+	for k in racers:
+		if k.puppet:
+			k.net_tick(dt)
+			continue
+		if k.is_player or k.net_owner != 0:
+			k.skill_mul = 0.9 if k.finished else 1.0
+		else:
+			k.skill_mul = k.skill * DIFF_MUL[diff] * (1.0 + clampf(float(pk - k.prog) / (world.N * 0.5), -0.1, 0.12 if diff > 0 else 0.04))
+		var inp := player_input() if (k.is_player and not k.finished and not autotest) else k.ai_input(dt)
+		k.step(dt, inp)
+		if not k.is_player or k.finished or autotest:
+			_ai_items(k, dt)
+	if item_pressed and not player.finished:
+		use_item(player, aim_dir())
+	_collide_racers()
+	_update_projectiles(dt)
+	_update_boxes(dt)
+	order = racers.duplicate()
+	order.sort_custom(func(x, y): return _key(x) > _key(y))
+	for i in order.size():
+		order[i].rank = i
+	if state == "finished":
+		fin_t += dt
+		if fin_t > 3.6:
+			state = "results"
+			_on_results()
+			hud.show_results()
+			if autotest:
+				var line := ""
+				for k in order:
+					line += "%s lap=%d fin=%s t=%.1f kills=%d kos=%d mt=%s air=%d | " % [k.sp.name, k.lap, k.finished, k.finish_time, k.kills, k.kos, k.mt_count, k.air_n]
+				print("RESULT [%s %s%s] " % [mode, theme().name, (" online id=%d" % net.my_id) if online() else ""], line, " decals=", gore.dec_n, " gp=", gp_points, " rec=", tt_record)
+				if online():
+					get_tree().create_timer(12.0).timeout.connect(get_tree().quit)
+					return
+				if mode == "gp" and gp_round < Tracks.THEMES.size() - 1:
+					next_gp_race()
+					return
+				if not OS.has_feature("web"):
+					get_tree().quit()
 
 func _key(k: Kart) -> float:
 	return 1e7 - k.finish_time if k.finished else float(k.prog)
@@ -1326,7 +1424,6 @@ func _update_boxes(dt: float) -> void:
 			b.t -= dt
 			if b.t <= 0.0:
 				b.active = true
-				b.node.visible = true
 			continue
 		for k in racers:
 			if k.ko > 0.0 or k.puppet:
@@ -1335,7 +1432,6 @@ func _update_boxes(dt: float) -> void:
 			if k.pos.distance_squared_to(Vector2(bp.x, bp.z)) < 2.25 and absf(k.z - bp.y + 1.0) < 2.0:
 				b.active = false
 				b.t = 3.0
-				b.node.visible = false
 				gore.sparkle(bp, 16)
 				gore.pop(bp, Color("ffe36e"))
 				if online():
@@ -1348,13 +1444,29 @@ func _update_boxes(dt: float) -> void:
 				break
 
 func _update_boxes_visual() -> void:
+	if mm_box == null:
+		return
+	var n := 0
+	var c := cam.global_position
+	var fw := -cam.global_basis.z
+	var a := mm_box.multimesh
+	var q := mm_mark.multimesh
 	for b in boxes:
 		if not b.active:
 			continue
-		var n: Node3D = b.node
-		n.global_position = b.pos + Vector3(0, sin(t * 3.0 + b.ph) * 0.15, 0)
-		b.mesh.rotation = Vector3(t * 0.9 + b.ph, t * 1.3, 0)
-		b.mesh.material_override.set_shader_parameter("albedo", Color.from_hsv(fmod(t * 0.25 + b.ph, 1.0), 0.55, 1.0))
+		var p: Vector3 = b.pos
+		var to := p - c
+		var along := to.dot(fw)
+		if along < -2.0 or along > BOX_FAR or to.length_squared() > along * along * 6.0 + 60.0:
+			continue
+		p.y += sin(t * 3.0 + b.ph) * 0.15
+		var xf := Transform3D(Basis.from_euler(Vector3(t * 0.9 + b.ph, t * 1.3, 0)), p)
+		a.set_instance_transform(n, xf)
+		a.set_instance_color(n, Color.from_hsv(fmod(t * 0.25 + b.ph, 1.0), 0.55, 1.0).srgb_to_linear())
+		q.set_instance_transform(n, xf)
+		n += 1
+	a.visible_instance_count = n
+	q.visible_instance_count = n
 
 # ------------------------------------------------------------------ camera
 func _menu_cam() -> void:
